@@ -1,4 +1,4 @@
-import { session } from '../auth/session.svelte';
+import { printerFetch } from './printer-fetch';
 import { knownHeader, rememberHeader } from '../files/header-cache';
 import { readHeader, type Header } from '../files/header';
 import { Priority, queued } from './queue.svelte';
@@ -15,10 +15,8 @@ export async function fileHeader(
   const known = knownHeader(key);
   if (known) return known;
   const header = await queued(async (signal) => {
-    const headers: Record<string, string> = {};
-    if (session.key) headers['X-Api-Key'] = session.key;
     const url = `/usb/${path.split('/').map(encodeURIComponent).join('/')}`;
-    const res = await fetch(url, { headers, signal });
+    const res = await printerFetch(url, { signal });
     return res.ok && res.body ? readHeader(res.body) : undefined;
   }, Priority.Background).catch(() => undefined);
   if (header) rememberHeader(key, header);

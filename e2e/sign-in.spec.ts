@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   expect,
   test,
@@ -85,13 +87,13 @@ test.describe('pairing', () => {
     page,
     request,
   }) => {
-    const keyless: string[] = [];
+    const plain: string[] = [];
+    const signed: string[] = [];
     page.on('request', (req) => {
-      if (
-        new URL(req.url()).pathname.startsWith('/api/') &&
-        !req.headers()['x-api-key']
-      )
-        keyless.push(req.url());
+      if (!new URL(req.url()).pathname.startsWith('/api/')) return;
+      if (req.headers()['x-api-key']) plain.push(req.url());
+      if (req.headers().authorization?.startsWith('Digest '))
+        signed.push(req.url());
     });
     await page.goto('/');
     await pairButton(page).click();
@@ -105,11 +107,17 @@ test.describe('pairing', () => {
     ).toBeVisible();
     await printer(request, { pairing: 'pair' });
     await expect(page.getByTestId('printer-name')).toBeVisible();
+    // The page keeps the Digest secret (HA1), not the password.
     expect(
-      await page.evaluate(() => localStorage.getItem('prusalink.api-key')),
-    ).toBe(await mockKey(page));
-    // A request without a key would make a browser show its own login.
-    expect(keyless).toEqual([]);
+      await page.evaluate(() => localStorage.getItem('prusalink.auth')),
+    ).toBe(
+      createHash('md5')
+        .update(`maker:Printer API:${await mockKey(page)}`)
+        .digest('hex'),
+    );
+    // The password never travels in plain text.
+    expect(plain).toEqual([]);
+    expect(signed).not.toEqual([]);
   });
 
   test('Cancel on the printer says so; the password is one click away', async ({

@@ -1,4 +1,5 @@
 import type { paths } from '../src/lib/api/schema';
+import { digestSecret, md5, REALM } from '../src/lib/auth/digest.ts';
 import { invalidMapping, parseMapping } from './checks.ts';
 import {
   type Change,
@@ -1022,22 +1023,54 @@ function fileRefs(name: string) {
   };
 }
 
-const REALM = 'Printer API';
+const NONCE_SECONDS = 300;
+const nonceRandom = Math.floor(Math.random() * 2 ** 32)
+  .toString(16)
+  .padStart(8, '0');
+
+function newNonce() {
+  return (
+    nonceRandom +
+    Math.floor(Date.now() / 1000)
+      .toString(16)
+      .padStart(8, '0')
+  );
+}
+
+function header(req: MockRequest, name: string): string | undefined {
+  const value = req.headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
 
 /// The firmware's rules (lib/WUI/nhttp/req_parser.cpp): every /api call needs
-/// the password, as X-Api-Key or as HTTP Digest for user "maker". A wrong
-/// X-Api-Key is refused with an ApiKey challenge, which browsers do not prompt
-/// for; a request without one gets a Digest challenge, which they do. The mock
-/// accepts only X-Api-Key.
+/// the password, as HTTP Digest for user "maker" (RFC 2069, no qop; the
+/// nonce is valid 5 minutes) or as the deprecated X-Api-Key. A wrong
+/// X-Api-Key is refused with an ApiKey challenge, anything else with a
+/// Digest one, `stale=true` when only the nonce was too old.
 function authorize(
   printer: MockPrinter,
   req: MockRequest,
 ): MockResponse | undefined {
-  const key = req.headers['x-api-key'];
+  const key = header(req, 'x-api-key');
   if (key === printer.apiKey) return undefined;
+  let stale = false;
+  if (key === undefined) {
+    const auth = header(req, 'authorization') ?? '';
+    const nonce = /nonce="?([0-9a-f]{16})/i.exec(auth)?.[1] ?? '';
+    const uri = req.path + (req.query ? `?${req.query}` : '');
+    const right =
+      /response="?([0-9a-f]{32})/i.exec(auth)?.[1] ===
+      md5(
+        `${digestSecret(printer.apiKey)}:${nonce}:${md5(`${req.method}:${uri}`)}`,
+      );
+    const age = Date.now() / 1000 - parseInt(nonce.slice(8), 16);
+    const valid = nonce.startsWith(nonceRandom) && age < NONCE_SECONDS;
+    if (right && valid) return undefined;
+    stale = right;
+  }
   const challenge =
     key === undefined
-      ? `Digest realm="${REALM}", nonce="0000000000000000", stale=false`
+      ? `Digest realm="${REALM}", nonce="${newNonce()}", stale=${String(stale)}`
       : `ApiKey realm="${REALM}"`;
   return {
     status: 401,

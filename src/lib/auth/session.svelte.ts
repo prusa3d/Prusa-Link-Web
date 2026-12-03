@@ -1,47 +1,47 @@
-/// The PrusaLink password, sent as X-Api-Key on every API call.
+import { digestAuthorization, digestSecret } from './digest';
+
+/// Signing in with the PrusaLink password, sent as HTTP Digest (user "maker",
+/// fixed in the firmware; digest.ts). The page keeps the Digest secret
+/// (HA1), never the password, and the printer's current nonce.
 ///
-/// The firmware accepts the password either as HTTP Digest (user "maker",
-/// fixed in the firmware) or as X-Api-Key. Digest makes the browser show its
-/// own login dialog; a wrong X-Api-Key answers 401 with a `WWW-Authenticate:
-/// ApiKey` challenge, which browsers do not prompt for. So the app never calls
-/// the API without a key, and asks for one itself.
+/// The firmware also takes the password in plain text as X-Api-Key; that is
+/// deprecated and the page never sends it. Every Digest challenge would make
+/// the browser show its own login dialog, which requests avoid by omitting
+/// credentials (printer-fetch.ts).
 
 export interface KeyStorage {
   get(): string | undefined;
-  set(key: string, remember: boolean): void;
+  set(secret: string, remember: boolean): void;
   clear(): void;
 }
 
-const STORAGE_KEY = 'prusalink.api-key';
+const STORAGE_KEY = 'prusalink.auth';
 
 /// localStorage when the person asks to be remembered, sessionStorage otherwise.
-/// A browser with storage switched off keeps the key in memory only.
+/// A browser with storage switched off keeps the secret in memory only.
 export const browserStorage: KeyStorage = {
   get() {
     try {
       return (
-        globalThis.localStorage.getItem(STORAGE_KEY) ??
-        globalThis.sessionStorage.getItem(STORAGE_KEY) ??
+        localStorage.getItem(STORAGE_KEY) ??
+        sessionStorage.getItem(STORAGE_KEY) ??
         undefined
       );
     } catch {
       return undefined;
     }
   },
-  set(key, remember) {
+  set(secret, remember) {
     try {
-      (remember ? globalThis.localStorage : globalThis.sessionStorage).setItem(
-        STORAGE_KEY,
-        key,
-      );
+      (remember ? localStorage : sessionStorage).setItem(STORAGE_KEY, secret);
     } catch {
       // Memory only.
     }
   },
   clear() {
     try {
-      globalThis.localStorage.removeItem(STORAGE_KEY);
-      globalThis.sessionStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(STORAGE_KEY);
     } catch {
       // Nothing was stored.
     }
@@ -49,39 +49,54 @@ export const browserStorage: KeyStorage = {
 };
 
 export class Session {
-  #key = $state<string | undefined>();
+  #secret = $state<string | undefined>();
   #storage: KeyStorage;
+  /// The printer's last Digest nonce, valid for 5 minutes and until it
+  /// restarts; a request with an old one is answered with a fresh one.
+  nonce: string | undefined;
+  nonceAt = 0;
 
   constructor(storage: KeyStorage = browserStorage) {
     this.#storage = storage;
-    this.#key = storage.get();
+    this.#secret = storage.get();
   }
 
-  get key() {
-    return this.#key;
+  get secret() {
+    return this.#secret;
   }
 
   get signedIn() {
-    return this.#key !== undefined;
+    return this.#secret !== undefined;
   }
 
-  /// Rejects an empty key: nothing changes and nothing is stored.
-  signIn(key: string, remember: boolean): boolean {
-    const trimmed = key.trim();
+  /// Rejects an empty password: nothing changes and nothing is stored.
+  signIn(password: string, remember: boolean): boolean {
+    const trimmed = password.trim();
     if (!trimmed) return false;
-    this.#key = trimmed;
-    this.#storage.set(trimmed, remember);
+    this.#secret = digestSecret(trimmed);
+    this.#storage.set(this.#secret, remember);
     return true;
   }
 
   signOut() {
-    this.#key = undefined;
+    this.#secret = undefined;
     this.#storage.clear();
   }
 
-  /// A key in the address fragment (`#key=…`, e.g. from the printer's QR code)
-  /// signs in and is removed from the address. The fragment never reaches the
-  /// printer.
+  /// The Authorization header for a request, once a nonce is known.
+  authorization(
+    method: string,
+    uri: string,
+    secret = this.#secret,
+  ): string | undefined {
+    return secret && this.nonce
+      ? digestAuthorization(secret, this.nonce, method, uri)
+      : undefined;
+  }
+
+  /// A password in the address fragment (`#key=…`, e.g. from the printer's QR
+  /// code) signs in and is removed from the address. The fragment never
+  /// reaches the printer.
   takeKeyFromFragment(
     location: Pick<Location, 'hash'>,
     history: Pick<History, 'replaceState'>,

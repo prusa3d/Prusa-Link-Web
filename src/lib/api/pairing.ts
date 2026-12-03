@@ -3,10 +3,9 @@ import { Priority, queued } from './queue.svelte';
 /// POST asks the printer to show `code` for pairing, GET reads the result,
 /// DELETE withdraws the request. Status 0 when the printer did not answer.
 ///
-/// The pairing endpoints answer without a key. Firmware without them checks
-/// the key on every /api/v1 path, and a request with no X-Api-Key gets a
-/// Digest challenge, which makes the browser ask for a password itself. A
-/// placeholder key gets the ApiKey challenge instead, which it does not.
+/// The pairing endpoints answer without a password. Firmware without them
+/// answers 401 with a Digest challenge, which omitted credentials keep the
+/// browser from asking a password for (printer-fetch.ts).
 export async function pairingRequest(
   code: string,
   method: 'GET' | 'POST' | 'DELETE' = 'GET',
@@ -16,10 +15,8 @@ export async function pairingRequest(
       () =>
         fetch(`/api/v1/pairing${method === 'POST' ? '' : `/${code}`}`, {
           method,
-          headers: {
-            'X-Api-Key': 'pairing',
-            'Content-Type': 'application/json',
-          },
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'omit',
           ...(method === 'POST' && {
             body: JSON.stringify({ code, client: 'PrusaLink' }),
           }),

@@ -71,9 +71,12 @@ describe('Pairing', () => {
       JSON.stringify({ code, client: 'PrusaLink' }),
     );
     expect(calls.at(-1)?.url).toBe(`/api/v1/pairing/${code}`);
-    // Never without a key: that would make the browser ask for one.
-    for (const { init } of calls)
-      expect(init.headers).toMatchObject({ 'X-Api-Key': 'pairing' });
+    // A 401 on firmware without pairing must not make the browser ask for a
+    // password, and the password is never sent in plain text.
+    for (const { init } of calls) {
+      expect(init.credentials).toBe('omit');
+      expect(init.headers).not.toHaveProperty('X-Api-Key');
+    }
   });
 
   it.each([

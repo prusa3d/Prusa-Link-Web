@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { digestSecret } from './digest';
 import { Session, type KeyStorage } from './session.svelte';
 
 function memory(initial?: string) {
@@ -33,12 +34,22 @@ describe('Session', () => {
     expect(stored.key).toBeUndefined();
   });
 
-  it('stores a trimmed key with the remember choice', () => {
+  it('keeps the Digest secret of the trimmed password, never the password', () => {
     const { storage, stored } = memory();
     const session = new Session(storage);
     expect(session.signIn(' secret ', false)).toBe(true);
-    expect(session.key).toBe('secret');
-    expect(stored).toEqual({ key: 'secret', remember: false });
+    expect(session.secret).toBe(digestSecret('secret'));
+    expect(stored).toEqual({ key: digestSecret('secret'), remember: false });
+  });
+
+  it('signs requests once the printer gave a nonce', () => {
+    const session = new Session(memory().storage);
+    session.signIn('secret', false);
+    expect(session.authorization('GET', '/api/version')).toBeUndefined();
+    session.nonce = '0123456789abcdef';
+    expect(session.authorization('GET', '/api/version')).toMatch(
+      /^Digest username="maker", realm="Printer API", nonce="0123456789abcdef", uri="\/api\/version", response="[0-9a-f]{32}"$/,
+    );
   });
 
   it('signs out and forgets the key', () => {
@@ -60,7 +71,7 @@ describe('Session', () => {
         },
       },
     );
-    expect(session.key).toBe('fromqr');
+    expect(session.secret).toBe(digestSecret('fromqr'));
     expect(replaced).toHaveLength(1);
   });
 
