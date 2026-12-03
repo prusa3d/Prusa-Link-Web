@@ -1,4 +1,5 @@
 import { session } from '../auth/session.svelte';
+import { freshNonce, requestTarget } from './printer-fetch';
 import { Priority, queued } from './queue.svelte';
 
 /// Uploads a file to the printer's USB stick, into `dir` ('' for the root),
@@ -30,33 +31,36 @@ export function putToUsb(
     .join('/');
   // The upload holds the printer's one request slot (queue.ts) until done:
   // polling waits, and the printer is busy receiving anyway.
-  return queued(
-    () =>
-      new Promise<number>((resolve) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('PUT', `/api/v1/files/usb/${path}`);
-        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-        // Without it the printer answers 409 when the name is taken.
-        xhr.setRequestHeader('Overwrite', overwrite ? '?1' : '?0');
-        if (session.key) xhr.setRequestHeader('X-Api-Key', session.key);
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) onprogress(e.loaded / e.total);
-        };
-        xhr.onload = () => {
-          if (xhr.status === 401) session.signOut();
-          resolve(xhr.status);
-        };
-        xhr.onerror = () => {
-          resolve(0);
-        };
-        xhr.onabort = () => {
-          resolve(0);
-        };
-        signal?.addEventListener('abort', () => {
-          xhr.abort();
-        });
-        xhr.send(file);
-      }),
-    Priority.Action,
-  );
+  const url = `/api/v1/files/usb/${path}`;
+  return queued(async () => {
+    // A 401 here would make the browser ask for a password itself: an
+    // XMLHttpRequest cannot omit credentials.
+    await freshNonce();
+    return new Promise<number>((resolve) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', url);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      // Without it the printer answers 409 when the name is taken.
+      xhr.setRequestHeader('Overwrite', overwrite ? '?1' : '?0');
+      const authorization = session.authorization('PUT', requestTarget(url));
+      if (authorization) xhr.setRequestHeader('Authorization', authorization);
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onprogress(e.loaded / e.total);
+      };
+      xhr.onload = () => {
+        if (xhr.status === 401) session.signOut();
+        resolve(xhr.status);
+      };
+      xhr.onerror = () => {
+        resolve(0);
+      };
+      xhr.onabort = () => {
+        resolve(0);
+      };
+      signal?.addEventListener('abort', () => {
+        xhr.abort();
+      });
+      xhr.send(file);
+    });
+  }, Priority.Action);
 }

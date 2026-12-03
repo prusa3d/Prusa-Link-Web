@@ -50,7 +50,7 @@ describe('demo transport', () => {
       printer,
       'POST',
       '/api/v1/pairing',
-      { 'x-api-key': 'pairing' },
+      {},
       bytes(JSON.stringify({ code, client: 'PrusaLink' })),
     );
     expect(asked.status).toBe(202);

@@ -26,9 +26,11 @@ and serves it from the printer's own web server. Every decision follows from tha
   (`scripts/package.ts`), which the Buddy firmware downloads from GitHub releases.
   Do not rename its folders or files or change `manifest.json`'s shape (README,
   "Releases and firmware").
-- **Every API call goes through `src/lib/api`** and carries `X-Api-Key`. A request without
-  it makes the firmware answer with a Digest challenge, and the browser shows its own
-  login dialog. Never call the API before `session.signedIn`.
+- **Every API call goes through `src/lib/api`** (`printerFetch`), signed with HTTP Digest
+  (`src/lib/auth/digest.ts`) and sent with `credentials: 'omit'`, so the printer's Digest
+  challenge never makes the browser show its own login dialog. Never send the password
+  itself (`X-Api-Key` is deprecated in the firmware) and never call the API before
+  `session.signedIn`.
 - **The spec is the contract**: types come from `spec/openapi.yaml` (`make spec-sync`).
   The mock is typed from it too. Change the API by changing the spec first (`api-change`).
 - **Mobile pickers ignore `accept`**: on touch devices the file input has no type filter
@@ -58,8 +60,10 @@ and serves it from the printer's own web server. Every decision follows from tha
 
 ## Printer facts the app relies on
 
-- Login: the PrusaLink password (printer: Settings > Network > PrusaLink). The Digest
-  user `maker` is fixed in firmware; the app only uses `X-Api-Key`.
+- Login: the PrusaLink password (printer: Settings > Network > PrusaLink). Digest user
+  `maker` and realm `Printer API` are fixed in firmware; RFC 2069 (no qop), the nonce is
+  valid 5 minutes, then the printer answers 401 `stale=true`. The page stores HA1, never
+  the password.
 - Model: `/api/version` `printer` is the firmware's type.version.subversion
   (`src/lib/printer/models.ts`). Name: `/api/v1/info` `hostname`.
 - USB files use 8.3 names (`BENCHY~1.BGC`); the long name is `display_name`.

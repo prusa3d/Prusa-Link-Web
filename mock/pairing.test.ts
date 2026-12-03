@@ -130,14 +130,14 @@ describe('mock pairing over the API', () => {
     handleApi(printer, {
       method: 'POST',
       path: '/api/v1/pairing',
-      headers: { 'x-api-key': 'pairing' },
+      headers: {},
       body: new TextEncoder().encode(JSON.stringify(body)),
     });
   const poll = (printer: MockPrinter) =>
     handleApi(printer, {
       method: 'GET',
       path: `/api/v1/pairing/${ask.code}`,
-      headers: { 'x-api-key': 'pairing' },
+      headers: {},
     });
 
   it('needs no key and answers the key with the Digest user', () => {
@@ -179,6 +179,6 @@ describe('mock pairing over the API', () => {
     const printer = new MockPrinter();
     printer.pairing.supported = false;
     expect(post(printer, ask).status).toBe(401);
-    expect(poll(printer).headers?.['www-authenticate']).toMatch(/^ApiKey /);
+    expect(poll(printer).headers?.['www-authenticate']).toMatch(/^Digest /);
   });
 });

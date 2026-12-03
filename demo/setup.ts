@@ -25,7 +25,7 @@ setInterval(() => {
   printer.tick();
 }, 1000);
 
-const KEY_STORAGE = 'prusalink.api-key';
+const KEY_STORAGE = 'prusalink.auth';
 const REPO = 'https://github.com/prusa3d/Prusa-Link-Web/tree/version-2.x';
 
 function hasKey() {

@@ -1,7 +1,9 @@
 import type { Client } from 'openapi-fetch';
 
 import type { paths } from './schema';
+import { digestSecret } from '../auth/digest';
 import { session } from '../auth/session.svelte';
+import { printerFetch } from './printer-fetch';
 import { Priority, queued } from './queue.svelte';
 
 interface Init {
@@ -19,8 +21,8 @@ interface Init {
 /// GET/POST/PUT/DELETE with path and query parameters and JSON bodies, and
 /// the library's 6 KB runtime does not fit the firmware budget. Path
 /// parameters are encoded the way openapi-fetch does (a folder path's `/`
-/// becomes `%2F`). Adds the PrusaLink key and signs out when the printer
-/// refuses it.
+/// becomes `%2F`). Signs each request (printer-fetch.ts) and signs out when
+/// the printer refuses the password.
 function method(name: string) {
   return async (path: string, init: Init = {}) => {
     // The firmware does not percent-decode a query: `:` and `,` (a tool
@@ -36,14 +38,13 @@ function method(name: string) {
         encodeURIComponent(String(init.params?.path?.[key] ?? '')),
       ) + (query && `?${query}`);
     const headers: Record<string, string> = {};
-    if (session.key) headers['X-Api-Key'] = session.key;
     const body = init.body === undefined ? null : JSON.stringify(init.body);
     if (body) headers['Content-Type'] = 'application/json';
     // Changes are what a person just did; reads are polling and listings.
     // The body is read inside the turn: the printer is busy until it is sent.
     const { response, text } = await queued(
       async () => {
-        const response = await fetch(url, {
+        const response = await printerFetch(url, {
           method: name,
           headers,
           body,
@@ -77,13 +78,13 @@ export const api = {
   DELETE: method('DELETE'),
 } as unknown as Pick<Client<paths>, 'GET' | 'POST' | 'PUT' | 'DELETE'>;
 
-/// Asks the printer whether `key` is valid, without signing in.
-export async function checkKey(
-  key: string,
+/// Asks the printer whether `password` is right, without signing in.
+export async function checkPassword(
+  password: string,
 ): Promise<'ok' | 'rejected' | 'unreachable'> {
   try {
     const res = await queued(
-      () => fetch('/api/version', { headers: { 'X-Api-Key': key } }),
+      () => printerFetch('/api/version', {}, digestSecret(password)),
       Priority.Action,
     );
     if (res.ok) return 'ok';

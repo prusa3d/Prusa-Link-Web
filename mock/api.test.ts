@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
+import { digestAuthorization, digestSecret } from '../src/lib/auth/digest.ts';
 import { handleApi } from './api.ts';
 import { MockPrinter } from './printer.ts';
 import { seedFirmware } from './seed.ts';
@@ -90,6 +91,29 @@ describe('mock printer API', () => {
     });
     expect(res.status).toBe(401);
     expect(res.headers?.['www-authenticate']).toMatch(/^Digest /);
+  });
+
+  it('takes the password as Digest, and says stale when only the nonce is old', () => {
+    const printer = new MockPrinter();
+    const get = (authorization?: string) =>
+      handleApi(printer, {
+        method: 'GET',
+        path: '/api/v1/status',
+        headers: authorization ? { authorization } : {},
+      });
+    const nonce =
+      /nonce="(\w+)"/.exec(String(get().headers?.['www-authenticate']))?.[1] ??
+      '';
+    const sign = (password: string, n = nonce) =>
+      digestAuthorization(digestSecret(password), n, 'GET', '/api/v1/status');
+    expect(get(sign(printer.apiKey)).status).toBe(200);
+    expect(get(sign('wrong')).headers?.['www-authenticate']).toMatch(
+      /stale=false$/,
+    );
+    const old = `${nonce.slice(0, 8)}00000001`;
+    expect(
+      get(sign(printer.apiKey, old)).headers?.['www-authenticate'],
+    ).toMatch(/stale=true$/);
   });
 
   it('answers a wrong key with an ApiKey challenge, which browsers do not prompt for', () => {

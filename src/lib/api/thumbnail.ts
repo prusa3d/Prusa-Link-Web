@@ -1,8 +1,8 @@
-import { session } from '../auth/session.svelte';
+import { printerFetch } from './printer-fetch';
 import { Priority, queued } from './queue.svelte';
 import { storedThumbnail, storeThumbnail } from './thumbnail-store';
 
-/// Printer thumbnails. The printer wants the key on /thumb too, which an
+/// Printer thumbnails. The printer wants the password on /thumb too, which an
 /// <img> cannot send, so they are fetched here.
 ///
 /// `/thumb/l/…` is the largest picture embedded in the G-code (often tens of
@@ -31,10 +31,8 @@ async function find(
     if (kept) return URL.createObjectURL(kept);
     const blob = await queued(async (signal) => {
       if (!wanted()) return null;
-      const headers: Record<string, string> = {};
-      if (session.key) headers['X-Api-Key'] = session.key;
       // An abort (a person's action came) rejects, and the queue retries.
-      const res = await fetch(ref, { headers, signal });
+      const res = await printerFetch(ref, { signal });
       return res.ok ? res.blob() : undefined;
     }, Priority.Background).catch(() => undefined);
     if (blob === null) return null;
@@ -88,9 +86,7 @@ async function fetchPicture(
 ): Promise<Blob | null | undefined> {
   return queued(async (signal) => {
     if (!wanted()) return null;
-    const headers: Record<string, string> = {};
-    if (session.key) headers['X-Api-Key'] = session.key;
-    const res = await fetch(ref, { headers, signal });
+    const res = await printerFetch(ref, { signal });
     return res.ok ? res.blob() : undefined;
   }, Priority.Background).catch(() => undefined);
 }

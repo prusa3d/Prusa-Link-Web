@@ -1,5 +1,5 @@
 import { firmwareFilament } from '../printer/filaments';
-import { session } from '../auth/session.svelte';
+import { printerFetch } from './printer-fetch';
 import { queued } from './queue.svelte';
 
 /// The loaded filament of the active tool, from the OctoPrint-compatible
@@ -7,10 +7,8 @@ import { queued } from './queue.svelte';
 /// Undefined when unknown or nothing is loaded (`---`).
 export async function loadedMaterial(): Promise<string | undefined> {
   try {
-    const headers: Record<string, string> = {};
-    if (session.key) headers['X-Api-Key'] = session.key;
     const body = await queued(async () => {
-      const res = await fetch('/api/printer', { headers });
+      const res = await printerFetch('/api/printer');
       return res.ok
         ? ((await res.json()) as { telemetry?: { material?: string } })
         : undefined;

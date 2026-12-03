@@ -4,6 +4,7 @@ import { thumbnailUrl } from './thumbnail';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('thumbnailUrl', () => {
@@ -20,7 +21,7 @@ describe('thumbnailUrl', () => {
         : new Response(new Blob(['png']));
     });
     vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:ok' });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:ok');
     const urls = await Promise.all(
       ['A', 'B', 'C', 'D'].map((n) =>
         thumbnailUrl(undefined, `/thumb/l/usb/${n}`, `/thumb/s/usb/${n}`),

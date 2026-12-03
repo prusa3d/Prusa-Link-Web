@@ -10,7 +10,7 @@
   } from '../../lib/ui/icon/icons';
   import { tick } from 'svelte';
 
-  import { checkKey } from '../../lib/api/client';
+  import { checkPassword } from '../../lib/api/client';
   import { pictureFor, rememberedVariant } from '../../lib/printer/picture';
   import { Pairing } from '../../lib/auth/pairing.svelte';
   import { session } from '../../lib/auth/session.svelte';
@@ -86,7 +86,7 @@
     const trimmed = key.trim();
     busy = true;
     error = undefined;
-    const result = await checkKey(trimmed);
+    const result = await checkPassword(trimmed);
     busy = false;
     if (result === 'ok') {
       session.signIn(trimmed, remember);
