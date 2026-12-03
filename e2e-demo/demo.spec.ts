@@ -26,7 +26,8 @@ test('the demo signs in, prints and uploads on the in-page mock printer', async 
     page.getByRole('complementary', { name: 'Mock printer' }),
   ).toContainText('PRINTING');
 
-  await page.getByTestId('file-input').setInputFiles({
+  // The G-code drop zone: a newer firmware release adds the .bbf one.
+  await page.getByRole('button', { name: /^Drop G-code here/ }).setInputFiles({
     name: 'demo-part_0.4n_0.2mm_PLA_MK4S_1h2m.bgcode',
     mimeType: 'application/octet-stream',
     buffer: Buffer.alloc(3 * 1024 * 1024),
