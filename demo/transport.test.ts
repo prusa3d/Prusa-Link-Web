@@ -1,3 +1,4 @@
+import { p256 } from '@noble/curves/nist.js';
 import { describe, expect, it } from 'vitest';
 
 import { MockPrinter } from '../mock/printer.ts';
@@ -43,26 +44,25 @@ describe('demo transport', () => {
     expect(printer.state).toBe('PAUSED');
   });
 
-  it('pairs without a key, the person at the printer played from the panel', () => {
+  it('takes a pairing request without a key', () => {
     const printer = new MockPrinter();
-    const code = 'K7QX-29FM';
+    const pk = btoa(
+      String.fromCharCode(
+        ...p256.getPublicKey(p256.utils.randomSecretKey(), false),
+      ),
+    );
     const asked = answer(
       printer,
       'POST',
       '/api/v1/pairing',
-      {},
-      bytes(JSON.stringify({ code, client: 'PrusaLink' })),
+      { 'content-type': 'application/json' },
+      bytes(JSON.stringify({ client: 'PrusaLink', pk })),
     );
     expect(asked.status).toBe(202);
-    answer(printer, 'PATCH', '/__mock/state', {}, bytes('{"pairing":"pair"}'));
-    const out = answer(
-      printer,
-      'GET',
-      `/api/v1/pairing/${code}`,
-      {},
-      undefined,
-    );
-    expect(out.body).toEqual({ api_key: printer.apiKey, user: 'maker' });
+    const { id } = asked.body as { id: string };
+    expect(
+      answer(printer, 'GET', `/api/v1/pairing/${id}`, {}, undefined).status,
+    ).toBe(202);
   });
 
   it('stores an upload with its G-code', () => {

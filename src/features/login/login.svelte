@@ -29,6 +29,7 @@
   let shown = $state(false);
   let busy = $state(false);
   let error = $state<MessageKey | undefined>();
+  let errorParams = $state<Record<string, number>>({});
   let input: HTMLInputElement | undefined = $state();
   /// Remembered, so a password manager finds its field at once next time.
   const PASSWORD_FIRST = 'prusalink.password-first';
@@ -74,11 +75,15 @@
   async function pair() {
     if (!pairing) return;
     error = undefined;
+    errorParams = {};
     const paired = await pairing.start();
     const { state } = pairing;
     if (paired) session.signIn(paired, remember);
     else if (state === 'unreachable') error = 'login.unreachable';
-    else if (state) error = `login.pair.${state}`;
+    else if (state === 'locked' && pairing.retryAfter) {
+      error = 'login.pair.lockedFor';
+      errorParams = { seconds: pairing.retryAfter };
+    } else if (state) error = `login.pair.${state}`;
   }
 
   async function submit(e: SubmitEvent) {
@@ -118,18 +123,22 @@
     <h1 class="text-xl font-semibold">{t('login.title')}</h1>
   </div>
   {#if error}
-    <Alert variant="destructive">{t(error)}</Alert>
+    <Alert variant="destructive">{t(error, errorParams)}</Alert>
   {/if}
-  {#if pairing?.code}
+  {#if pairing && (pairing.code !== undefined || pairing.preparing)}
     <div class="flex flex-col gap-4" data-testid="pairing">
-      <p
-        class="text-center font-mono text-4xl font-semibold tracking-widest"
-        data-testid="pairing-code"
-      >
-        {pairing.code}
-      </p>
+      {#if pairing.code}
+        <p
+          class="text-center font-mono text-4xl font-semibold tracking-widest tabular-nums"
+          data-testid="pairing-code"
+        >
+          {pairing.code}
+        </p>
+      {/if}
       <p class="flex items-center justify-center gap-2 text-sm">
-        <Spinner class="size-4 shrink-0" />{t('login.pairCheck')}
+        <Spinner class="size-4 shrink-0" />{t(
+          pairing.code ? 'login.pairCheck' : 'login.pairPreparing',
+        )}
       </p>
       <Button
         variant="ghost"

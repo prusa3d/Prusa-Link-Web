@@ -10,6 +10,7 @@ import {
   type MockPrinter,
 } from './printer.ts';
 import { FILAMENTS, firmwarePrefix } from './seed.ts';
+import type { PairingAnswer } from './pairing.ts';
 import { mockThumbnail } from './thumbnail.ts';
 
 /// The body a spec operation answers with on 200. Every handler below returns
@@ -977,42 +978,39 @@ function handleV2(
 
 function pairing(
   printer: MockPrinter,
-  { method, path, body }: MockRequest,
+  { method, path, headers, body }: MockRequest,
 ): MockResponse | undefined {
-  if (method === 'POST' && path === '/api/v1/pairing') {
-    let request: unknown;
+  const id = /^\/api\/v1\/pairing(?:\/([^/]+))?$/.exec(path);
+  if (!id) return undefined;
+  const request = id[1] && decodeURIComponent(id[1]);
+  let parsed: unknown;
+  if (method === 'POST') {
+    // Other sites cannot post JSON without a CORS preflight.
+    if (!String(headers['content-type'] ?? '').startsWith('application/json'))
+      return empty(415);
     try {
-      request = JSON.parse(new TextDecoder().decode(body));
+      parsed = JSON.parse(new TextDecoder().decode(body));
     } catch {
       return empty(400);
     }
+  }
+  let out: PairingAnswer | undefined;
+  if (method === 'POST' && !request) {
     const idle = IDLE_STATES.includes(printer.state) && !printer.question;
-    const { status, reason, retryAfter } = printer.pairing.request(
-      request,
-      idle,
-    );
-    return {
-      status,
-      ...(reason && { body: { reason } }),
-      ...(retryAfter && { headers: { 'retry-after': String(retryAfter) } }),
-    };
-  }
-  const code = /^\/api\/v1\/pairing\/([^/]+)$/.exec(path)?.[1];
-  if (method === 'DELETE' && code)
-    return empty(printer.pairing.withdraw(decodeURIComponent(code)).status);
-  if (method === 'GET' && code) {
-    const out = printer.pairing.result(
-      decodeURIComponent(code),
-      printer.apiKey,
-    );
-    if (!out.apiKey) return empty(out.status);
-    const result: Ok<'/api/v1/pairing/{code}', 'get'> = {
-      api_key: out.apiKey,
-      user: 'maker',
-    };
-    return json(result);
-  }
-  return undefined;
+    out = printer.pairing.request(parsed, idle);
+  } else if (request && method === 'POST')
+    out = printer.pairing.nonce(request, parsed);
+  else if (request && method === 'GET') out = printer.pairing.poll(request);
+  else if (request && method === 'DELETE')
+    out = printer.pairing.withdraw(request);
+  if (!out) return undefined;
+  const { status, reason, retryAfter } = out;
+  const answer = out.body ?? (reason ? { reason } : undefined);
+  return {
+    status,
+    ...(answer && { body: answer }),
+    ...(retryAfter && { headers: { 'retry-after': String(retryAfter) } }),
+  };
 }
 
 function fileRefs(name: string) {

@@ -25,8 +25,11 @@ dialogs). A `v1` build leaves out every feature in `NEEDS_API_V2`, and the dev
 server's mock printer then answers like today's firmware. `PRUSALINK_API=v2
 make build` (or `make dev`, `make e2e`) builds and tests the other one.
 Pairing is in both: the sign-in page offers it only when the printer answers
-its probe (`GET /api/v1/pairing/<code>`) with 404; firmware without it
-answers 401 and only the password is offered.
+its probe (`GET /api/v1/pairing/<id>` for an unknown id) with 404; firmware
+without it answers 401 and only the password is offered. Pairing follows the
+firmware's PrusaPair1 protocol (`src/lib/auth/prusa-pair.ts`): page and
+printer agree on a key with ECDH, both show a six-digit code to compare, and
+after Yes on the printer the password comes back sealed to the page's key.
 
 |                                                                                                                  |                                                                                              |
 | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |

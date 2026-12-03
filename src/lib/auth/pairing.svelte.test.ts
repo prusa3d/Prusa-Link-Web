@@ -1,51 +1,48 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Pairing, pairingCode } from './pairing.svelte';
+import { answer } from '../../../demo/transport';
+import { MockPrinter } from '../../../mock/printer';
+import { deviceName, Pairing, type PairingState } from './pairing.svelte';
 
-/// The firmware's check: Crockford base32 (0-9 A-Z without I, L, O, U).
-const FIRMWARE_CODE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
-
-/// The printer answers POST with `asked`, then each poll with the next of
-/// `polls` (the last one repeats).
-function printer(asked: number, polls: (number | { key: string })[] = []) {
+/// The page's requests answered by the mock printer (whose crypto is
+/// @noble's); `tamper` changes an answer on the way.
+function printer(
+  tamper?: (path: string, body: Record<string, string>) => void,
+) {
+  const mock = new MockPrinter();
   const calls: { url: string; init: RequestInit }[] = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn((url: string, init: RequestInit) => {
+    vi.fn((url: string, init: RequestInit = {}) => {
       calls.push({ url, init });
-      if (init.method === 'POST')
-        return Promise.resolve(new Response(null, { status: asked }));
-      const next = polls.length > 1 ? polls.shift() : polls[0];
-      return Promise.resolve(
-        typeof next === 'object'
-          ? Response.json({ api_key: next.key, user: 'maker' })
-          : new Response(null, { status: next ?? 404 }),
+      const out = answer(
+        mock,
+        init.method ?? 'GET',
+        url,
+        Object.fromEntries(
+          [...new Headers(init.headers).entries()].map(([k, v]) => [
+            k.toLowerCase(),
+            v,
+          ]),
+        ),
+        typeof init.body === 'string'
+          ? new TextEncoder().encode(init.body)
+          : undefined,
       );
+      const body = out.body as Record<string, string> | undefined;
+      if (body) tamper?.(url, body);
+      // Not a Response: Chromium reads a body in a task of its own, which
+      // fake timers never run.
+      const text = body ? JSON.stringify(body) : '';
+      return Promise.resolve({
+        status: out.status,
+        headers: new Headers(out.headers),
+        text: () => Promise.resolve(text),
+      });
     }),
   );
-  return calls;
+  return { mock, calls };
 }
-
-describe('pairingCode', () => {
-  it('always passes the firmware rule, without 0, 1 or look-alikes', () => {
-    for (let i = 0; i < 2000; i++) {
-      const code = pairingCode();
-      expect(code).toMatch(FIRMWARE_CODE);
-      expect(code).not.toMatch(/[01ILOU]/);
-    }
-  });
-
-  it('maps bytes evenly and skips the ones that would bias it', () => {
-    expect(pairingCode((bytes) => bytes.map((_, i) => 31 * i))).toBe(
-      '2345-6789',
-    );
-    let call = 0;
-    const code = pairingCode((bytes) =>
-      call++ === 0 ? bytes.fill(255) : bytes.fill(29),
-    );
-    expect(code).toBe('ZZZZ-ZZZZ');
-  });
-});
 
 describe('Pairing', () => {
   beforeEach(() => {
@@ -56,91 +53,149 @@ describe('Pairing', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows the code while waiting and resolves with the key after Pair', async () => {
-    const calls = printer(202, [202, 202, { key: 'secret' }]);
+  it('shows the printer’s code and resolves with the password after Yes', async () => {
+    const { mock, calls } = printer();
     const pairing = new Pairing();
     const done = pairing.start();
     await vi.advanceTimersByTimeAsync(0);
-    expect(pairing.code).toMatch(/^\w{4}-\w{4}$/);
-    const code = pairing.code ?? '';
-    await vi.advanceTimersByTimeAsync(3000);
-    await expect(done).resolves.toBe('secret');
+    expect(pairing.preparing).toBe(true);
+    expect(pairing.code).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pairing.preparing).toBe(false);
+    expect(pairing.code).toMatch(/^\d{3} \d{3}$/);
+    expect(pairing.code).toBe(mock.pairing.dialog?.code);
+    mock.pairing.decide(true, mock.apiKey);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(done).resolves.toBe(mock.apiKey);
     expect(pairing.code).toBeUndefined();
     expect(pairing.state).toBeUndefined();
-    expect(calls[0]?.init.body).toBe(
-      JSON.stringify({ code, client: 'PrusaLink' }),
-    );
-    expect(calls.at(-1)?.url).toBe(`/api/v1/pairing/${code}`);
-    // A 401 on firmware without pairing must not make the browser ask for a
-    // password, and the password is never sent in plain text.
     for (const { init } of calls) {
+      // A 401 on firmware without pairing must not make the browser ask for
+      // a password, and the password never travels in plain text.
       expect(init.credentials).toBe('omit');
-      expect(init.headers).not.toHaveProperty('X-Api-Key');
+      expect(typeof init.body === 'string' ? init.body : '').not.toContain(
+        mock.apiKey,
+      );
+      if (init.method === 'POST')
+        expect(new Headers(init.headers).get('Content-Type')).toBe(
+          'application/json',
+        );
     }
   });
 
   it.each([
-    [403, 'refused'],
-    [404, 'expired'],
-  ] as const)('ends when the printer answers %i', async (answer, state) => {
-    printer(202, [202, answer]);
+    [
+      'refused',
+      (m: MockPrinter) => {
+        m.pairing.decide(false, m.apiKey);
+      },
+    ],
+    [
+      'expired',
+      (m: MockPrinter) => {
+        m.pairing.timeOut();
+      },
+    ],
+  ] as const)('ends %s', async (state, act) => {
+    const { mock } = printer();
     const pairing = new Pairing();
     const done = pairing.start();
     await vi.advanceTimersByTimeAsync(2000);
+    act(mock);
+    await vi.advanceTimersByTimeAsync(1000);
     await expect(done).resolves.toBeUndefined();
     expect(pairing.state).toBe(state);
     expect(pairing.code).toBeUndefined();
   });
 
+  it.each([
+    ['commit', 'keyed'],
+    ['box', 'approved'],
+  ])(
+    'stops with a warning and no password when the %s is forged',
+    async (field, state) => {
+      const { mock, calls } = printer((_, body) => {
+        if (body.state === state && body[field])
+          body[field] = body[field].replace(/^./, (c) =>
+            c === 'A' ? 'B' : 'A',
+          );
+      });
+      const pairing = new Pairing();
+      const done = pairing.start();
+      await vi.advanceTimersByTimeAsync(2000);
+      if (state === 'approved') mock.pairing.decide(true, mock.apiKey);
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(done).resolves.toBeUndefined();
+      expect(pairing.state).toBe('tampered');
+      expect(pairing.code).toBeUndefined();
+      if (state === 'keyed') expect(calls.at(-1)?.init.method).toBe('DELETE');
+    },
+  );
+
   it('gives up when the printer stops answering', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((_url: string, init: RequestInit) =>
-        init.method === 'POST'
-          ? Promise.resolve(new Response(null, { status: 202 }))
-          : Promise.reject(new TypeError('Failed to fetch')),
-      ),
-    );
+    printer();
     const pairing = new Pairing();
     const done = pairing.start();
-    await vi.advanceTimersByTimeAsync(130_000);
+    await vi.advanceTimersByTimeAsync(0);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    await vi.advanceTimersByTimeAsync(70_000);
     await expect(done).resolves.toBeUndefined();
     expect(pairing.state).toBe('expired');
   });
 
-  it.each([
-    [409, 'busy', undefined],
-    [429, 'locked', undefined],
-    [401, 'unsupported', false],
-  ] as const)(
-    'reports a refused request (%i) without polling',
-    async (asked, state, supported) => {
-      const calls = printer(asked);
+  const refusals: [
+    PairingState,
+    (m: MockPrinter) => unknown,
+    number | undefined,
+    boolean | undefined,
+  ][] = [
+    ['busy', (m) => (m.state = 'PRINTING'), undefined, undefined],
+    ['pending', () => new Pairing().start(), undefined, undefined],
+    [
+      'locked',
+      (m) => {
+        m.pairing.lock(true);
+      },
+      300,
+      undefined,
+    ],
+    ['disabled', (m) => (m.pairing.disabled = true), undefined, undefined],
+    ['unsupported', (m) => (m.pairing.supported = false), undefined, false],
+  ];
+  it.each(refusals)(
+    'reports a refused request (%s) without polling',
+    async (state, setUp, retryAfter, supported) => {
+      const { mock, calls } = printer();
+      void setUp(mock);
+      await vi.advanceTimersByTimeAsync(0);
+      const before = calls.length;
       const pairing = new Pairing();
       await expect(pairing.start()).resolves.toBeUndefined();
       expect(pairing.state).toBe(state);
+      expect(pairing.retryAfter).toBe(retryAfter);
       expect(pairing.supported).toBe(supported);
-      expect(calls).toHaveLength(1);
+      expect(calls.length - before).toBe(1);
     },
   );
 
   it('withdraws the request when cancelled', async () => {
-    const calls = printer(202, [202]);
+    const { mock, calls } = printer();
     const pairing = new Pairing();
     void pairing.start();
-    await vi.advanceTimersByTimeAsync(0);
-    const code = pairing.code ?? '';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mock.pairing.dialog).toBeDefined();
     pairing.cancel();
     await vi.advanceTimersByTimeAsync(0);
-    expect(calls.at(-1)).toMatchObject({
-      url: `/api/v1/pairing/${code}`,
-      init: { method: 'DELETE' },
-    });
+    expect(calls.at(-1)?.init.method).toBe('DELETE');
+    expect(mock.pairing.dialog).toBeUndefined();
     expect(pairing.code).toBeUndefined();
   });
 
   it('stops polling when stopped', async () => {
-    const calls = printer(202, [202]);
+    const { calls } = printer();
     const pairing = new Pairing();
     const done = pairing.start();
     await vi.advanceTimersByTimeAsync(1500);
@@ -153,13 +208,43 @@ describe('Pairing', () => {
   });
 
   it.each([
-    [404, true],
-    [401, false],
-  ])('probes support with an unknown code (%i)', async (status, supported) => {
-    const calls = printer(202, [status]);
-    const pairing = new Pairing();
-    await pairing.probe();
-    expect(pairing.supported).toBe(supported);
-    expect(calls[0]?.init.method).toBe('GET');
+    [true, true],
+    [false, false],
+  ])(
+    'probes support with an unknown request (firmware with pairing: %s)',
+    async (has, supported) => {
+      const { mock, calls } = printer();
+      mock.pairing.supported = has;
+      const pairing = new Pairing();
+      await pairing.probe();
+      expect(pairing.supported).toBe(supported);
+      expect(calls[0]?.init.method).toBe('GET');
+      expect(mock.pairing.dialog).toBeUndefined();
+    },
+  );
+});
+
+describe('deviceName', () => {
+  it.each([
+    [
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+      'Chrome on Mac',
+    ],
+    [
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0',
+      'Edge on Windows',
+    ],
+    [
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      'Safari on iPhone',
+    ],
+    [
+      'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0',
+      'Firefox on Linux',
+    ],
+    ['curl/8', 'Browser'],
+  ])('names %s as %s, printable ASCII up to 20 B', (ua, name) => {
+    expect(deviceName(ua)).toBe(name);
+    expect(deviceName(ua)).toMatch(/^[\x20-\x7e]{1,20}$/);
   });
 });

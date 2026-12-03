@@ -1,184 +1,253 @@
 import { describe, expect, it } from 'vitest';
 
+import {
+  boxKey,
+  commitmentHolds,
+  fromBase64,
+  keyPair,
+  openBox,
+  pairingCode,
+  randomBytes,
+  toBase64,
+  transcript,
+} from '../src/lib/auth/prusa-pair.ts';
 import { handleApi, type MockResponse } from './api.ts';
-import { DIALOG_MS, LOCK_MS, MockPairing, RESULT_MS } from './pairing.ts';
+import {
+  DIALOG_MS,
+  KEYGEN_MS,
+  LOCK_MS,
+  MockPairing,
+  RESULT_MS,
+} from './pairing.ts';
 import { MockPrinter } from './printer.ts';
-
-const ask = { code: 'K7QX-29FM', client: 'PrusaLink', name: 'Chrome' };
 
 function clock() {
   const at = { now: 0 };
   return { at, pairing: new MockPairing(() => at.now) };
 }
 
-describe('mock pairing', () => {
-  it('hands out the key once after Pair, then forgets the code', () => {
-    const { pairing } = clock();
-    expect(pairing.request(ask, true).status).toBe(202);
-    expect(pairing.result(ask.code, 'k').status).toBe(202);
-    pairing.decide(true);
-    expect(pairing.result(ask.code, 'k')).toEqual({ status: 200, apiKey: 'k' });
-    expect(pairing.result(ask.code, 'k').status).toBe(404);
-  });
+const page = keyPair();
+const ask = (name = 'Chrome on Mac') => ({
+  client: 'PrusaLink',
+  name,
+  pk: toBase64(page.public),
+});
 
-  it('answers a refusal for 20 s, then the code is unknown', () => {
+/// The page's side up to the code, with the page's own crypto.
+function toCode(pairing: MockPairing, at: { now: number }, name?: string) {
+  const asked = pairing.request(ask(name), true);
+  expect(asked.status).toBe(202);
+  const id = asked.body?.id ?? '';
+  expect(pairing.poll(id).status).toBe(202);
+  at.now += KEYGEN_MS;
+  const keyed = pairing.poll(id).body ?? {};
+  expect(keyed.state).toBe('keyed');
+  const printerKey = fromBase64(keyed.pk ?? '');
+  const nonce = randomBytes(16);
+  expect(pairing.nonce(id, { nonce: toBase64(nonce) }).status).toBe(204);
+  const confirm = pairing.poll(id).body ?? {};
+  expect(confirm.state).toBe('confirm');
+  const printerNonce = fromBase64(confirm.nonce ?? '');
+  expect(
+    commitmentHolds(
+      fromBase64(keyed.commit ?? ''),
+      printerNonce,
+      printerKey,
+      page.public,
+    ),
+  ).toBe(true);
+  const t = transcript(
+    new TextEncoder().encode(name ?? 'Chrome on Mac'),
+    page.public,
+    printerKey,
+    nonce,
+    printerNonce,
+  );
+  return { id, t, printerKey };
+}
+
+describe('mock pairing (PrusaPair1)', () => {
+  it('shows the code the page computes and seals the password to the page', () => {
     const { at, pairing } = clock();
-    pairing.request(ask, true);
-    pairing.decide(false);
-    expect(pairing.result(ask.code, 'k').status).toBe(403);
+    const { id, t, printerKey } = toCode(pairing, at);
+    const code = pairingCode(t);
+    expect(pairing.dialog?.code).toBe(`${code.slice(0, 3)} ${code.slice(3)}`);
+    pairing.decide(true, 'secret');
+    const approved = pairing.poll(id).body ?? {};
+    expect(approved.state).toBe('approved');
+    expect(
+      openBox(
+        boxKey(t, page, printerKey),
+        fromBase64(approved.iv ?? ''),
+        id,
+        fromBase64(approved.box ?? ''),
+      ),
+    ).toEqual({ user: 'maker', password: 'secret' });
+    // Repeated for 20 s, then forgotten.
+    expect(pairing.poll(id).body).toEqual(approved);
     at.now += RESULT_MS;
-    expect(pairing.result(ask.code, 'k').status).toBe(404);
+    expect(pairing.poll(id).status).toBe(404);
   });
 
-  it('closes the dialog after 60 s and locks out for 5 minutes', () => {
+  it('takes the nonce once, and only after its key', () => {
     const { at, pairing } = clock();
-    pairing.request(ask, true);
-    at.now += DIALOG_MS;
-    expect(pairing.result(ask.code, 'k').status).toBe(404);
-    expect(pairing.request({ ...ask, code: 'AAAA-BBBB' }, true)).toEqual({
+    const id = pairing.request(ask(), true).body?.id ?? '';
+    const nonce = { nonce: toBase64(randomBytes(16)) };
+    expect(pairing.nonce(id, nonce).status).toBe(409);
+    at.now += KEYGEN_MS;
+    expect(pairing.nonce('0'.repeat(32), nonce).status).toBe(404);
+    expect(pairing.nonce(id, { nonce: toBase64(randomBytes(8)) }).status).toBe(
+      400,
+    );
+    expect(pairing.nonce(id, nonce).status).toBe(204);
+    expect(pairing.nonce(id, nonce).status).toBe(409);
+  });
+
+  it('answers a refusal for 20 s, and Cancel locks for 5 minutes', () => {
+    const { at, pairing } = clock();
+    const { id } = toCode(pairing, at);
+    pairing.decide(false, 'secret');
+    expect(pairing.poll(id).status).toBe(403);
+    expect(pairing.request(ask(), true)).toEqual({
       status: 429,
       reason: 'locked_out',
       retryAfter: 300,
     });
+    at.now += RESULT_MS;
+    expect(pairing.poll(id).status).toBe(404);
     at.now += LOCK_MS;
-    expect(pairing.request({ ...ask, code: 'AAAA-BBBB' }, true).status).toBe(
-      202,
-    );
+    expect(pairing.request(ask(), true).status).toBe(202);
+  });
+
+  it('forgets a request after 60 s, locking only once it showed the code', () => {
+    const { at, pairing } = clock();
+    const id = pairing.request(ask(), true).body?.id ?? '';
+    at.now += DIALOG_MS;
+    expect(pairing.poll(id).status).toBe(404);
+    expect(pairing.lockedFor).toBe(0);
+    const shown = toCode(pairing, at);
+    pairing.timeOut();
+    expect(pairing.poll(shown.id).status).toBe(404);
+    expect(pairing.lockedFor).toBe(LOCK_MS);
   });
 
   it('pairs only when idle, one request at a time', () => {
     const { pairing } = clock();
-    expect(pairing.request(ask, false)).toEqual({
+    expect(pairing.request(ask(), false)).toEqual({
       status: 409,
       reason: 'busy',
     });
-    pairing.request(ask, true);
-    expect(pairing.request({ ...ask, code: 'AAAA-BBBB' }, true)).toEqual({
+    pairing.request(ask(), true);
+    expect(pairing.request(ask(), true)).toEqual({
       status: 409,
       reason: 'pending',
     });
   });
 
-  it('closes the dialog when the client withdraws, without a lockout', () => {
-    const { pairing } = clock();
-    pairing.request(ask, true);
-    expect(pairing.withdraw('AAAA-BBBB').status).toBe(404);
-    expect(pairing.withdraw(ask.code).status).toBe(204);
+  it('closes the request when the page withdraws it, without a lockout', () => {
+    const { at, pairing } = clock();
+    const { id } = toCode(pairing, at);
+    expect(pairing.withdraw('0'.repeat(32)).status).toBe(404);
+    expect(pairing.withdraw(id).status).toBe(204);
     expect(pairing.dialog).toBeUndefined();
-    expect(pairing.result(ask.code, 'k').status).toBe(404);
-    expect(pairing.request({ ...ask, code: 'AAAA-BBBB' }, true).status).toBe(
-      202,
-    );
-  });
-
-  it('takes any Crockford base32 code, as the firmware does', () => {
-    expect(
-      clock().pairing.request({ ...ask, code: '0000-1111' }, true).status,
-    ).toBe(202);
-  });
-
-  it('refuses a name over 20 bytes', () => {
-    expect(
-      clock().pairing.request({ ...ask, name: 'Č'.repeat(11) }, true).status,
-    ).toBe(422);
+    expect(pairing.poll(id).status).toBe(404);
+    expect(pairing.request(ask(), true).status).toBe(202);
   });
 
   it('refuses a fourth request within 5 minutes', () => {
-    const { pairing } = clock();
-    for (const code of ['AAAA-AAAA', 'BBBB-BBBB', 'CCCC-CCCC']) {
-      expect(pairing.request({ ...ask, code }, true).status).toBe(202);
-      pairing.decide(true);
+    const { at, pairing } = clock();
+    for (let i = 0; i < 3; i++) {
+      toCode(pairing, at);
+      pairing.decide(true, 'secret');
     }
-    expect(pairing.request({ ...ask, code: 'DDDD-DDDD' }, true).status).toBe(
-      429,
-    );
+    expect(pairing.request(ask(), true).status).toBe(429);
   });
 
   it('stops pairing until a restart after Cancel twice in a row', () => {
     const { at, pairing } = clock();
-    pairing.request(ask, true);
-    pairing.decide(false);
+    toCode(pairing, at);
+    pairing.decide(false, 'secret');
     at.now += LOCK_MS;
-    pairing.request({ ...ask, code: 'AAAA-BBBB' }, true);
-    pairing.decide(false);
+    toCode(pairing, at);
+    pairing.decide(false, 'secret');
     at.now += LOCK_MS * 10;
-    expect(pairing.request({ ...ask, code: 'CCCC-DDDD' }, true)).toEqual({
+    expect(pairing.request(ask(), true)).toEqual({
       status: 429,
       reason: 'disabled',
     });
     pairing.reset();
-    expect(pairing.request({ ...ask, code: 'CCCC-DDDD' }, true).status).toBe(
-      202,
-    );
+    expect(pairing.request(ask(), true).status).toBe(202);
   });
 
   it.each([
-    { ...ask, code: 'K7QX29FM' },
-    { ...ask, code: 'O0I1-2345' },
-    { ...ask, code: 'K7QX-29FL' },
-    { ...ask, code: 'UUUU-2345' },
-    { ...ask, code: 'k7qx-29fm' },
-    { ...ask, client: 'Other' },
-    undefined,
-  ])('refuses a malformed request %o', (body) => {
-    expect(clock().pairing.request(body, true).status).toBe(400);
+    [{ ...ask(), pk: 'not base64!' }, 400],
+    [{ ...ask(), pk: toBase64(new Uint8Array(65)) }, 400],
+    [{ ...ask(), pk: toBase64(page.public.subarray(0, 33)) }, 400],
+    [undefined, 400],
+    [{ ...ask(), client: 'Other' }, 422],
+    [{ ...ask(), name: 'x'.repeat(21) }, 422],
+    [{ ...ask(), name: 'Čtečka' }, 422],
+    [{ ...ask(), connect: { host: 'a' } }, 422],
+  ])('refuses a malformed request %o with %i', (body, status) => {
+    expect(clock().pairing.request(body, true).status).toBe(status);
   });
 });
 
 describe('mock pairing over the API', () => {
-  const post = (printer: MockPrinter, body: unknown): MockResponse =>
+  const post = (
+    printer: MockPrinter,
+    body: unknown,
+    type = 'application/json',
+  ): MockResponse =>
     handleApi(printer, {
       method: 'POST',
       path: '/api/v1/pairing',
-      headers: {},
+      headers: { 'content-type': type },
       body: new TextEncoder().encode(JSON.stringify(body)),
     });
-  const poll = (printer: MockPrinter) =>
-    handleApi(printer, {
-      method: 'GET',
-      path: `/api/v1/pairing/${ask.code}`,
-      headers: {},
-    });
 
-  it('needs no key and answers the key with the Digest user', () => {
+  it('needs no key, only JSON', () => {
     const printer = new MockPrinter();
-    expect(post(printer, ask).status).toBe(202);
-    printer.pairing.decide(true);
-    expect(poll(printer)).toEqual({
-      status: 200,
-      body: { api_key: printer.apiKey, user: 'maker' },
-    });
+    expect(post(printer, ask(), 'text/plain').status).toBe(415);
+    const asked = post(printer, ask());
+    expect(asked.status).toBe(202);
+    expect((asked.body as { id: string }).id).toMatch(/^[0-9a-f]{32}$/);
   });
 
   it('refuses while printing or while the printer asks something', () => {
     const printer = new MockPrinter();
     printer.state = 'PRINTING';
-    expect(post(printer, ask)).toEqual({
+    expect(post(printer, ask())).toEqual({
       status: 409,
       body: { reason: 'busy' },
     });
     printer.state = 'IDLE';
     printer.question = 'Filament runout';
-    expect(post(printer, ask).status).toBe(409);
+    expect(post(printer, ask()).status).toBe(409);
   });
 
   it('withdraws with DELETE and says how long a lockout lasts', () => {
     const printer = new MockPrinter();
-    post(printer, ask);
+    const { id } = post(printer, ask()).body as { id: string };
     const withdraw = handleApi(printer, {
       method: 'DELETE',
-      path: `/api/v1/pairing/${ask.code}`,
+      path: `/api/v1/pairing/${id}`,
       headers: {},
     });
     expect(withdraw.status).toBe(204);
     printer.pairing.lock(true);
-    expect(post(printer, ask).headers).toEqual({ 'retry-after': '300' });
+    expect(post(printer, ask()).headers).toEqual({ 'retry-after': '300' });
   });
 
   it('answers 401 on firmware without pairing, which checks the key first', () => {
     const printer = new MockPrinter();
     printer.pairing.supported = false;
-    expect(post(printer, ask).status).toBe(401);
-    expect(poll(printer).headers?.['www-authenticate']).toMatch(/^Digest /);
+    expect(post(printer, ask()).status).toBe(401);
+    const poll = handleApi(printer, {
+      method: 'GET',
+      path: `/api/v1/pairing/${'0'.repeat(32)}`,
+      headers: {},
+    });
+    expect(poll.headers?.['www-authenticate']).toMatch(/^Digest /);
   });
 });
