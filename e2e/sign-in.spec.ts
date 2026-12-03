@@ -10,8 +10,9 @@ import {
 import { freshPrinter, mockKey, printer } from './support';
 
 // Signing in with the PrusaLink password, and pairing at the printer: the
-// page shows a code, the person at the printer presses Yes or Cancel (the
-// dev panel's patch plays them), and the printer hands over the password.
+// page and the printer agree on a key and both show a code made from it, the
+// person at the printer presses Yes or Cancel (the dev panel's patch plays
+// them), and the printer sends the password sealed to the page's key.
 
 test.beforeEach(async ({ page, request }) => {
   await freshPrinter(page, request);
@@ -89,6 +90,13 @@ test.describe('pairing', () => {
   }) => {
     const plain: string[] = [];
     const signed: string[] = [];
+    const pairingTraffic: string[] = [];
+    page.on('response', async (res) => {
+      if (res.url().includes('/api/v1/pairing'))
+        pairingTraffic.push(
+          (res.request().postData() ?? '') + (await res.text().catch(() => '')),
+        );
+    });
     page.on('request', (req) => {
       if (!new URL(req.url()).pathname.startsWith('/api/')) return;
       if (req.headers()['x-api-key']) plain.push(req.url());
@@ -98,9 +106,7 @@ test.describe('pairing', () => {
     await page.goto('/');
     await pairButton(page).click();
     const code = page.getByTestId('pairing-code');
-    await expect(code).toHaveText(
-      /^[2-9A-HJKMNP-TV-Z]{4}-[2-9A-HJKMNP-TV-Z]{4}$/,
-    );
+    await expect(code).toHaveText(/^\d{3} \d{3}$/);
     expect(await printerScreen(request)).toBe(await code.textContent());
     await expect(
       page.getByText('Check the code on the printer and press YES.'),
@@ -117,6 +123,9 @@ test.describe('pairing', () => {
     );
     // The password never travels in plain text.
     expect(plain).toEqual([]);
+    const key = await mockKey(page);
+    expect(pairingTraffic.some((t) => t.includes('"box"'))).toBe(true);
+    expect(pairingTraffic.filter((t) => t.includes(key))).toEqual([]);
     expect(signed).not.toEqual([]);
   });
 
@@ -160,7 +169,9 @@ test.describe('pairing', () => {
     await page.goto('/');
     await printer(request, { pairing: 'lock' });
     await pairButton(page).click();
-    await expect(page.getByText('Too many tries. Try later.')).toBeVisible();
+    await expect(
+      page.getByText('Too many tries. Try again in 300 s.'),
+    ).toBeVisible();
   });
 
   test('cancelling on the page goes back to the choice', async ({

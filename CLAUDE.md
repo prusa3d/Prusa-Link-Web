@@ -64,6 +64,12 @@ and serves it from the printer's own web server. Every decision follows from tha
   `maker` and realm `Printer API` are fixed in firmware; RFC 2069 (no qop), the nonce is
   valid 5 minutes, then the printer answers 401 `stale=true`. The page stores HA1, never
   the password.
+- Pairing (PrusaPair1, `src/lib/auth/prusa-pair.ts`): P-256 ECDH, SHA-256/HMAC and
+  ChaCha20-Poly1305. The page is served over http, so there is no `crypto.subtle`: it uses
+  its own compact `src/lib/crypto` (the MINI's size budget has no room for a library),
+  which tests check against node:crypto and `@noble/*`. The mock printer's side uses
+  `@noble/*` (dev dependencies), so page and mock check each other. The firmware's test
+  vector is in `prusa-pair.test.ts`.
 - Model: `/api/version` `printer` is the firmware's type.version.subversion
   (`src/lib/printer/models.ts`). Name: `/api/v1/info` `hostname`.
 - USB files use 8.3 names (`BENCHY~1.BGC`); the long name is `display_name`.

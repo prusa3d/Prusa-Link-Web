@@ -177,7 +177,7 @@ export function applyPatch(printer: MockPrinter, patch: MockPatch) {
   if (patch.pairingSupported !== undefined)
     printer.pairing.supported = patch.pairingSupported;
   if (patch.pairing === 'pair' || patch.pairing === 'cancel')
-    printer.pairing.decide(patch.pairing === 'pair');
+    printer.pairing.decide(patch.pairing === 'pair', printer.apiKey);
   if (patch.pairing === 'timeout') printer.pairing.timeOut();
   if (patch.pairing === 'lock' || patch.pairing === 'unlock')
     printer.pairing.lock(patch.pairing === 'lock');
