@@ -89,7 +89,7 @@ describe('api', () => {
     );
   });
 
-  it('takes a new nonce when the old one expired', async () => {
+  it('takes a new nonce when the old one was not taken', async () => {
     printer('abc', '00000001000000bb');
     session.signIn('abc', false);
     session.nonce = '00000001000000aa';
@@ -107,10 +107,34 @@ describe('api', () => {
     expect(session.signedIn).toBe(false);
   });
 
+  it('keeps the session when the printer keeps answering stale', async () => {
+    let count = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(challenge(`0000000100000${String(count++)}aa`, true)),
+      ),
+    );
+    session.signIn('abc', false);
+    session.nonce = '00000001000000aa';
+    const { response } = await api.GET('/api/v1/status');
+    expect(response.status).toBe(401);
+    expect(count).toBe(3);
+    expect(session.signedIn).toBe(true);
+  });
+
   it('checks a password without signing in', async () => {
     printer('right', '00000001000000aa');
     expect(await checkPassword('wrong')).toBe('rejected');
     expect(await checkPassword('right')).toBe('ok');
     expect(session.signedIn).toBe(false);
+  });
+
+  it('does not call a password wrong over a stale answer', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(challenge('00000001000000aa', true))),
+    );
+    expect(await checkPassword('abc')).toBe('unreachable');
   });
 });

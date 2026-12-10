@@ -85,9 +85,15 @@ export function digestAuthorization(
 
 /// The nonce of a Digest challenge, and whether it says the old nonce was only
 /// refused (`stale=true`: the secret was right).
+export interface DigestChallenge {
+  nonce: string;
+  stale: boolean;
+}
+
+/// Parses a `WWW-Authenticate` header; undefined when it is no Digest challenge.
 export function digestChallenge(
   header: string | null,
-): { nonce: string; stale: boolean } | undefined {
+): DigestChallenge | undefined {
   if (!header || !/^\s*Digest\s/i.test(header)) return undefined;
   const nonce = /nonce="?([^",\s]+)/i.exec(header)?.[1];
   if (!nonce) return undefined;

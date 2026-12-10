@@ -3,7 +3,7 @@ import type { Client } from 'openapi-fetch';
 import type { paths } from './schema';
 import { digestSecret } from '../auth/digest';
 import { session } from '../auth/session.svelte';
-import { printerFetch } from './printer-fetch';
+import { isStale, printerFetch } from './printer-fetch';
 import { Priority, queued } from './queue.svelte';
 
 interface Init {
@@ -57,7 +57,8 @@ function method(name: string) {
       },
       name === 'GET' ? Priority.Normal : Priority.Action,
     );
-    if (response.status === 401) session.signOut();
+    // A stale 401 is no wrong password (isStale): the session stays.
+    if (response.status === 401 && !isStale(response)) session.signOut();
     let data: unknown;
     try {
       data = text ? JSON.parse(text) : undefined;
@@ -88,7 +89,7 @@ export async function checkPassword(
       Priority.Action,
     );
     if (res.ok) return 'ok';
-    return res.status === 401 ? 'rejected' : 'unreachable';
+    return res.status === 401 && !isStale(res) ? 'rejected' : 'unreachable';
   } catch {
     return 'unreachable';
   }

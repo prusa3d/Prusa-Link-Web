@@ -54,7 +54,6 @@ export class Session {
   /// The printer's last Digest nonce; a request with a nonce the printer no
   /// longer takes is answered with a fresh one.
   nonce: string | undefined;
-  nonceAt = 0;
   /// Headers built with `nonce`. Not reactive: `authorization()` runs in
   /// non-reactive code and must not change reactive state.
   #nc = 0;
@@ -89,7 +88,6 @@ export class Session {
   /// Takes the nonce of a challenge; its request counter starts over.
   setNonce(challenge: { nonce: string }) {
     this.nonce = challenge.nonce;
-    this.nonceAt = Date.now();
     this.#nc = 0;
   }
 
