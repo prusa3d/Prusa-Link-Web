@@ -1041,11 +1041,12 @@ function header(req: MockRequest, name: string): string | undefined {
 }
 
 /// The firmware's rules (lib/WUI/nhttp/req_parser.cpp): every /api call needs
-/// the password, as HTTP Digest for user "maker" with qop=auth (the nonce is
-/// valid 5 minutes, the real printer also counts uses) or as the deprecated
-/// X-Api-Key. A wrong X-Api-Key is refused with an ApiKey challenge, anything
-/// else with a Digest one, `stale=true` when only the nonce was too old. The
-/// mock does not enforce one use per nonce or nc.
+/// the password, as HTTP Digest for user "maker" with qop=auth (the mock's
+/// nonce is valid 5 minutes, the real printer's does not expire but can be
+/// evicted and is used once per nc) or as the deprecated X-Api-Key. A wrong
+/// X-Api-Key is refused with an ApiKey challenge, anything else with a Digest
+/// one, `stale=true` when only the nonce was not taken. The mock does not
+/// enforce one use per nonce or nc.
 function authorize(
   printer: MockPrinter,
   req: MockRequest,
