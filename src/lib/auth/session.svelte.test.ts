@@ -48,8 +48,24 @@ describe('Session', () => {
     expect(session.authorization('GET', '/api/version')).toBeUndefined();
     session.nonce = '0123456789abcdef';
     expect(session.authorization('GET', '/api/version')).toMatch(
-      /^Digest username="maker", realm="Printer API", nonce="0123456789abcdef", uri="\/api\/version", response="[0-9a-f]{32}"$/,
+      /^Digest username="maker", realm="Printer API", nonce="0123456789abcdef", uri="\/api\/version", response="[0-9a-f]{32}", qop=auth, nc=00000001, cnonce="[0-9a-f]{16}"$/,
     );
+  });
+
+  it('counts requests per nonce and starts over on a new one', () => {
+    const session = new Session(memory().storage);
+    session.signIn('secret', false);
+    const nc = () =>
+      /nc=([0-9a-f]{8}), cnonce="([0-9a-f]{16})"/.exec(
+        session.authorization('GET', '/api/version') ?? '',
+      );
+    session.setNonce({ nonce: '0123456789abcdef' });
+    const [first, second] = [nc(), nc()];
+    expect(first?.[1]).toBe('00000001');
+    expect(second?.[1]).toBe('00000002');
+    expect(second?.[2]).not.toBe(first?.[2]);
+    session.setNonce({ nonce: 'fedcba9876543210' });
+    expect(nc()?.[1]).toBe('00000001');
   });
 
   it('signs out and forgets the key', () => {

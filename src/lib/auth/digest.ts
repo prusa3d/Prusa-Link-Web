@@ -1,6 +1,6 @@
 /// HTTP Digest the way the firmware checks it (lib/WUI/nhttp/req_parser.cpp):
-/// RFC 2069, MD5, no qop, user "maker", realm "Printer API". The password
-/// never travels; the page keeps only HA1 (`secret`).
+/// RFC 2617 with qop=auth, MD5, user "maker", realm "Printer API". The
+/// password never travels; the page keeps only HA1 (`secret`).
 
 export const USER = 'maker';
 export const REALM = 'Printer API';
@@ -57,20 +57,34 @@ export function md5(text: string): string {
 export const digestSecret = (password: string) =>
   md5(`${USER}:${REALM}:${password}`);
 
+/// A client nonce: 8 random bytes as 16 lowercase hex characters. WebCrypto's
+/// `getRandomValues` works without a secure context, unlike `subtle`.
+export function newCnonce(): string {
+  return [...crypto.getRandomValues(new Uint8Array(8))]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 /// The Authorization header for one request. `uri` is the request target as
-/// the printer reads it: path and query.
+/// the printer reads it: path and query. Always signs with qop=auth: `nc` is
+/// how many requests were signed with this nonce, this one included; `cnonce`
+/// is new per request.
 export function digestAuthorization(
   secret: string,
   nonce: string,
   method: string,
   uri: string,
+  nc: number,
+  cnonce: string,
 ): string {
-  const response = md5(`${secret}:${nonce}:${md5(`${method}:${uri}`)}`);
-  return `Digest username="${USER}", realm="${REALM}", nonce="${nonce}", uri="${uri}", response="${response}"`;
+  const ncHex = nc.toString(16).padStart(8, '0');
+  const ha2 = md5(`${method}:${uri}`);
+  const response = md5(`${secret}:${nonce}:${ncHex}:${cnonce}:auth:${ha2}`);
+  return `Digest username="${USER}", realm="${REALM}", nonce="${nonce}", uri="${uri}", response="${response}", qop=auth, nc=${ncHex}, cnonce="${cnonce}"`;
 }
 
-/// The nonce of a Digest challenge, and whether it says the old one only
-/// expired (`stale=true`: the secret was right).
+/// The nonce of a Digest challenge, and whether it says the old nonce was only
+/// refused (`stale=true`: the secret was right).
 export function digestChallenge(
   header: string | null,
 ): { nonce: string; stale: boolean } | undefined {
