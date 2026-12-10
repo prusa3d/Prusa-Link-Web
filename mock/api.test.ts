@@ -93,7 +93,7 @@ describe('mock printer API', () => {
     expect(res.headers?.['www-authenticate']).toMatch(/^Digest /);
   });
 
-  it('takes the password as Digest, and says stale when only the nonce is old', () => {
+  it('takes the password as Digest, and says stale when only the nonce or nc is not accepted', () => {
     const printer = new MockPrinter();
     const get = (authorization?: string) =>
       handleApi(printer, {
@@ -101,26 +101,24 @@ describe('mock printer API', () => {
         path: '/api/v1/status',
         headers: authorization ? { authorization } : {},
       });
-    const nonce =
-      /nonce="(\w+)"/.exec(String(get().headers?.['www-authenticate']))?.[1] ??
-      '';
-    const sign = (password: string, n = nonce) =>
+    const challenge = (authorization?: string) =>
+      String(get(authorization).headers?.['www-authenticate']);
+    const first = challenge();
+    expect(first).toMatch(/stale=false$/);
+    const nonce = /nonce="(\w+)"/.exec(first)?.[1] ?? '';
+    const sign = (password: string, nc: number) =>
       digestAuthorization(
         digestSecret(password),
-        n,
+        nonce,
         'GET',
         '/api/v1/status',
-        1,
+        nc,
         '0a4f113b',
       );
-    expect(get(sign(printer.apiKey)).status).toBe(200);
-    expect(get(sign('wrong')).headers?.['www-authenticate']).toMatch(
-      /stale=false$/,
-    );
-    const old = `${nonce.slice(0, 8)}00000001`;
-    expect(
-      get(sign(printer.apiKey, old)).headers?.['www-authenticate'],
-    ).toMatch(/stale=true$/);
+    expect(get(sign(printer.apiKey, 1)).status).toBe(200);
+    expect(challenge(sign(printer.apiKey, 1))).toMatch(/stale=true$/);
+    expect(get(sign(printer.apiKey, 2)).status).toBe(200);
+    expect(challenge(sign('wrong', 3))).toMatch(/stale=false$/);
   });
 
   it('answers a wrong key with an ApiKey challenge, which browsers do not prompt for', () => {

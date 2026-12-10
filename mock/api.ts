@@ -1,5 +1,5 @@
 import type { paths } from '../src/lib/api/schema';
-import { digestSecret, md5, REALM } from '../src/lib/auth/digest.ts';
+import { digestSecret, REALM, sha256Hex } from '../src/lib/auth/digest.ts';
 import { invalidMapping, parseMapping } from './checks.ts';
 import {
   type Change,
@@ -1021,32 +1021,16 @@ function fileRefs(name: string) {
   };
 }
 
-const NONCE_SECONDS = 300;
-const nonceRandom = Math.floor(Math.random() * 2 ** 32)
-  .toString(16)
-  .padStart(8, '0');
-
-function newNonce() {
-  return (
-    nonceRandom +
-    Math.floor(Date.now() / 1000)
-      .toString(16)
-      .padStart(8, '0')
-  );
-}
-
 function header(req: MockRequest, name: string): string | undefined {
   const value = req.headers[name];
   return Array.isArray(value) ? value[0] : value;
 }
 
-/// The firmware's rules (lib/WUI/nhttp/req_parser.cpp): every /api call needs
-/// the password, as HTTP Digest for user "maker" with qop=auth (the mock's
-/// nonce is valid 5 minutes, the real printer's does not expire but can be
-/// evicted and is used once per nc) or as the deprecated X-Api-Key. A wrong
-/// X-Api-Key is refused with an ApiKey challenge, anything else with a Digest
-/// one, `stale=true` when only the nonce was not taken. The mock does not
-/// enforce one use per nonce or nc.
+/// The firmware's rules: every /api call needs the password, as HTTP Digest
+/// for user "maker" with qop=auth (the nonces as in MockNonces) or as the
+/// deprecated X-Api-Key. A wrong X-Api-Key is refused with an ApiKey
+/// challenge, anything else with a Digest one, `stale=true` when only the
+/// nonce or its nc was not accepted.
 function authorize(
   printer: MockPrinter,
   req: MockRequest,
@@ -1058,25 +1042,28 @@ function authorize(
     const auth = header(req, 'authorization') ?? '';
     const nonce = /nonce="?([0-9a-f]{16})/i.exec(auth)?.[1] ?? '';
     const uri = req.path + (req.query ? `?${req.query}` : '');
-    const ha2 = md5(`${req.method}:${uri}`);
+    const ha2 = sha256Hex(`${req.method}:${uri}`);
     const nc = /\bnc=([0-9a-f]{8})/i.exec(auth)?.[1];
     const cnonce = /cnonce="([^"]*)"/i.exec(auth)?.[1];
-    const expected =
-      nc !== undefined && cnonce !== undefined
-        ? md5(
-            `${digestSecret(printer.apiKey)}:${nonce}:${nc}:${cnonce}:auth:${ha2}`,
-          )
-        : undefined;
-    const right = /response="?([0-9a-f]{32})/i.exec(auth)?.[1] === expected;
-    const age = Date.now() / 1000 - parseInt(nonce.slice(8), 16);
-    const valid = nonce.startsWith(nonceRandom) && age < NONCE_SECONDS;
-    if (right && valid) return undefined;
-    stale = right;
+    if (nc !== undefined && cnonce !== undefined) {
+      const expected = sha256Hex(
+        `${digestSecret(printer.apiKey)}:${nonce}:${nc}:${cnonce}:auth:${ha2}`,
+      );
+      const right = /response="?([0-9a-f]{64})/i.exec(auth)?.[1] === expected;
+      if (right && printer.nonces.use(nonce, parseInt(nc, 16)))
+        return undefined;
+      stale = right;
+    }
   }
-  const challenge =
-    key === undefined
-      ? `Digest realm="${REALM}", qop="auth", nonce="${newNonce()}", stale=${String(stale)}`
-      : `ApiKey realm="${REALM}"`;
+  let challenge = `ApiKey realm="${REALM}"`;
+  if (key === undefined) {
+    // Like the firmware: SHA-256 and MD5 challenges sharing one nonce, joined
+    // the way fetch joins repeated headers.
+    const nonce = printer.nonces.issue();
+    const sha256Challenge = `Digest realm="${REALM}", qop="auth", algorithm=SHA-256, nonce="${nonce}", stale=${String(stale)}`;
+    const md5Challenge = `Digest realm="${REALM}", qop="auth", nonce="${nonce}", stale=${String(stale)}`;
+    challenge = `${sha256Challenge}, ${md5Challenge}`;
+  }
   return {
     status: 401,
     body: '401: Unauthorized',

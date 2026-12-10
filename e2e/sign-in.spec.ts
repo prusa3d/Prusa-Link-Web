@@ -117,7 +117,7 @@ test.describe('pairing', () => {
     expect(
       await page.evaluate(() => localStorage.getItem('prusalink.auth')),
     ).toBe(
-      createHash('md5')
+      createHash('sha256')
         .update(`maker:Printer API:${await mockKey(page)}`)
         .digest('hex'),
     );

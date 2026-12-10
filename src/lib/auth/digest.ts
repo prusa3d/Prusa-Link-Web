@@ -1,68 +1,28 @@
 /// HTTP Digest the way the firmware checks it (lib/WUI/nhttp/req_parser.cpp):
-/// RFC 2617 with qop=auth, MD5, user "maker", realm "Printer API". The
+/// RFC 7616 SHA-256 with qop=auth, user "maker", realm "Printer API". The
 /// password never travels; the page keeps only HA1 (`secret`).
+
+import { sha256 } from '../crypto/sha256';
 
 export const USER = 'maker';
 export const REALM = 'Printer API';
 
-const SHIFT = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
-const SINE = Array.from(
-  { length: 64 },
-  (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) | 0,
-);
+const hex = (bytes: Uint8Array) =>
+  [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
-function round(r: number, b: number, c: number, d: number): number {
-  if (r === 0) return (b & c) | (~b & d);
-  if (r === 1) return (d & b) | (~d & c);
-  if (r === 2) return b ^ c ^ d;
-  return c ^ (b | ~d);
-}
-
-const MIX = [1, 5, 3, 7];
-const START = [0, 1, 5, 0];
-
-/// MD5 of the UTF-8 bytes of `text`, as lowercase hex. WebCrypto has no MD5,
-/// and a printer's page is not a secure context anyway.
-export function md5(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  // Little-endian words, as MD5 wants them and as every browser's CPU is.
-  const padded = new Uint8Array((((bytes.length + 8) >> 6) + 1) * 64);
-  padded.set(bytes);
-  padded[bytes.length] = 0x80;
-  const words = new Int32Array(padded.buffer);
-  words[words.length - 2] = bytes.length * 8;
-  const h = new Int32Array([0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]);
-  for (let o = 0; o < words.length; o += 16) {
-    const [a0 = 0, b0 = 0, c0 = 0, d0 = 0] = h;
-    let [a, b, c, d] = [a0, b0, c0, d0];
-    for (let i = 0; i < 64; i++) {
-      const r = i >> 4;
-      const g = ((MIX[r] ?? 0) * i + (START[r] ?? 0)) & 15;
-      const x =
-        (a + round(r, b, c, d) + (SINE[i] ?? 0) + (words[o + g] ?? 0)) | 0;
-      const s = SHIFT[(r << 2) | (i & 3)] ?? 0;
-      a = d;
-      d = c;
-      c = b;
-      b = (b + ((x << s) | (x >>> (32 - s)))) | 0;
-    }
-    h.set([a0 + a, b0 + b, c0 + c, d0 + d]);
-  }
-  return [...new Uint8Array(h.buffer)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
-}
+/// SHA-256 of the UTF-8 bytes of `text`, as lowercase hex. WebCrypto has no
+/// `subtle` on a printer's page (plain http).
+export const sha256Hex = (text: string) =>
+  hex(sha256(new TextEncoder().encode(text)));
 
 /// What the page keeps instead of the password (HA1).
 export const digestSecret = (password: string) =>
-  md5(`${USER}:${REALM}:${password}`);
+  sha256Hex(`${USER}:${REALM}:${password}`);
 
 /// A client nonce: 8 random bytes as 16 lowercase hex characters. WebCrypto's
 /// `getRandomValues` works without a secure context, unlike `subtle`.
 export function newCnonce(): string {
-  return [...crypto.getRandomValues(new Uint8Array(8))]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
+  return hex(crypto.getRandomValues(new Uint8Array(8)));
 }
 
 /// The Authorization header for one request. `uri` is the request target as
@@ -78,9 +38,12 @@ export function digestAuthorization(
   cnonce: string,
 ): string {
   const ncHex = nc.toString(16).padStart(8, '0');
-  const ha2 = md5(`${method}:${uri}`);
-  const response = md5(`${secret}:${nonce}:${ncHex}:${cnonce}:auth:${ha2}`);
-  return `Digest username="${USER}", realm="${REALM}", nonce="${nonce}", uri="${uri}", response="${response}", qop=auth, nc=${ncHex}, cnonce="${cnonce}"`;
+  const ha2 = sha256Hex(`${method}:${uri}`);
+  const response = sha256Hex(
+    `${secret}:${nonce}:${ncHex}:${cnonce}:auth:${ha2}`,
+  );
+  // RFC 7616 forbids quoting the algorithm.
+  return `Digest username="${USER}", realm="${REALM}", algorithm=SHA-256, nonce="${nonce}", uri="${uri}", response="${response}", qop=auth, nc=${ncHex}, cnonce="${cnonce}"`;
 }
 
 /// The nonce of a Digest challenge, and whether it says the old nonce was only
@@ -91,6 +54,8 @@ export interface DigestChallenge {
 }
 
 /// Parses a `WWW-Authenticate` header; undefined when it is no Digest challenge.
+/// The printer sends a SHA-256 and an MD5 challenge sharing one nonce, which
+/// `fetch` joins with ", "; the first nonce and `stale` are all that is needed.
 export function digestChallenge(
   header: string | null,
 ): DigestChallenge | undefined {

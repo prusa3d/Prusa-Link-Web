@@ -48,7 +48,7 @@ describe('Session', () => {
     expect(session.authorization('GET', '/api/version')).toBeUndefined();
     session.nonce = '0123456789abcdef';
     expect(session.authorization('GET', '/api/version')).toMatch(
-      /^Digest username="maker", realm="Printer API", nonce="0123456789abcdef", uri="\/api\/version", response="[0-9a-f]{32}", qop=auth, nc=00000001, cnonce="[0-9a-f]{16}"$/,
+      /^Digest username="maker", realm="Printer API", algorithm=SHA-256, nonce="0123456789abcdef", uri="\/api\/version", response="[0-9a-f]{64}", qop=auth, nc=00000001, cnonce="[0-9a-f]{16}"$/,
     );
   });
 

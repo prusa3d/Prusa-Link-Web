@@ -16,6 +16,7 @@ import {
   seedTools,
   shortName,
 } from './seed.ts';
+import { MockNonces } from './nonces.ts';
 import { MockPairing } from './pairing.ts';
 
 type Schemas = components['schemas'];
@@ -142,6 +143,7 @@ export class MockPrinter {
   /// The PrusaLink password; the dev panel shows it.
   apiKey = 'mockapikey12345';
   readonly pairing = new MockPairing();
+  readonly nonces = new MockNonces();
   model: PrinterModel = 'MK4S';
   state: PrinterState = 'IDLE';
   bed = { temp: 22, target: 0 };

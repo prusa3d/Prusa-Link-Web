@@ -5,60 +5,40 @@ import {
   digestAuthorization,
   digestChallenge,
   digestSecret,
-  md5,
   newCnonce,
+  sha256Hex,
 } from './digest';
 
-const nodeMd5 = (text: string) => createHash('md5').update(text).digest('hex');
+const nodeSha256 = (text: string) =>
+  createHash('sha256').update(text).digest('hex');
 
-describe('md5', () => {
-  it.each([
-    '',
-    'a',
-    'abc',
-    'message digest',
-    'ž'.repeat(40),
-    'x'.repeat(55),
-    'x'.repeat(56),
-    'x'.repeat(64),
-    'x'.repeat(1000),
-  ])('matches node for %j', (text) => {
-    expect(md5(text)).toBe(nodeMd5(text));
+describe('sha256Hex', () => {
+  it('encodes the digest as lowercase hex', () => {
+    expect(sha256Hex('abc')).toBe(nodeSha256('abc'));
   });
 });
 
 describe('digest', () => {
-  it('signs a request the way the firmware checks it', () => {
-    const secret = digestSecret('pass');
-    expect(secret).toBe(nodeMd5('maker:Printer API:pass'));
+  it('matches the firmware test vector', () => {
+    const secret = digestSecret('password');
+    expect(secret).toBe(
+      '651ec66ef656a248ddd647133f046fc8eabe52027bd53ee0ca5fa2b7e534dd55',
+    );
     const header = digestAuthorization(
       secret,
-      '00ab00cd00001234',
+      'aaaaaaaa00000001',
       'GET',
-      '/api/v1/status',
-      2,
-      'cafe',
-    );
-    const response = nodeMd5(
-      `${secret}:00ab00cd00001234:00000002:cafe:auth:${nodeMd5('GET:/api/v1/status')}`,
-    );
-    expect(header).toContain(`response="${response}"`);
-    expect(header).toContain('nonce="00ab00cd00001234"');
-  });
-
-  it('signs with qop=auth as in the RFC 2617 example', () => {
-    // HA1 straight from the RFC: USER and REALM are fixed constants.
-    const secret = nodeMd5('Mufasa:testrealm@host.com:Circle Of Life');
-    const header = digestAuthorization(
-      secret,
-      'dcd98b7102dd2f0e8b11d0f600bfb0c093',
-      'GET',
-      '/dir/index.html',
+      '/secret.html',
       1,
-      '0a4f113b',
+      '0123456789abcdef',
     );
-    expect(header).toContain('response="6629fae49393a05397450978507c4ef1"');
-    expect(header).toContain('qop=auth, nc=00000001, cnonce="0a4f113b"');
+    expect(header).toContain(
+      'response="cb9c27600c959dd63439b19e787f5c6e594f5b74b1ca57623fac7df92fdff05c"',
+    );
+    expect(header).toContain('nonce="aaaaaaaa00000001"');
+    expect(header).toContain(
+      'qop=auth, nc=00000001, cnonce="0123456789abcdef"',
+    );
   });
 
   it('writes nc as 8 lowercase hex digits', () => {
@@ -83,6 +63,12 @@ describe('digest', () => {
         'Digest realm="Printer API", qop="auth", nonce="00ab00cd00001234", stale=false',
       ),
     ).toEqual({ nonce: '00ab00cd00001234', stale: false });
+    expect(
+      digestChallenge(
+        'Digest realm="Printer API", qop="auth", algorithm=SHA-256, nonce="00ab00cd00001234", stale=true, ' +
+          'Digest realm="Printer API", qop="auth", nonce="00ab00cd00001234", stale=true',
+      ),
+    ).toEqual({ nonce: '00ab00cd00001234', stale: true });
     expect(digestChallenge('ApiKey realm="Printer API"')).toBeUndefined();
     expect(digestChallenge(null)).toBeUndefined();
   });
