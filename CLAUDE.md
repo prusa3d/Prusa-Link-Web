@@ -61,9 +61,9 @@ and serves it from the printer's own web server. Every decision follows from tha
 ## Printer facts the app relies on
 
 - Login: the PrusaLink password (printer: Settings > Network > PrusaLink). Digest user
-  `maker` and realm `Printer API` are fixed in firmware; RFC 2069 (no qop), the nonce is
-  valid 5 minutes, then the printer answers 401 `stale=true`. The page stores HA1, never
-  the password.
+  `maker` and realm `Printer API` are fixed in firmware; qop=auth with nc/cnonce, nonces
+  are unique per challenge with no expiry but can be evicted (then 401 `stale=true`).
+  The page always signs with qop=auth and stores HA1, never the password.
 - Pairing (PrusaPair1, `src/lib/auth/prusa-pair.ts`): P-256 ECDH, SHA-256/HMAC and
   ChaCha20-Poly1305. The page is served over http, so there is no `crypto.subtle`: it uses
   its own compact `src/lib/crypto` (the MINI's size budget has no room for a library),

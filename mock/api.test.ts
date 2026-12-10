@@ -105,7 +105,14 @@ describe('mock printer API', () => {
       /nonce="(\w+)"/.exec(String(get().headers?.['www-authenticate']))?.[1] ??
       '';
     const sign = (password: string, n = nonce) =>
-      digestAuthorization(digestSecret(password), n, 'GET', '/api/v1/status');
+      digestAuthorization(
+        digestSecret(password),
+        n,
+        'GET',
+        '/api/v1/status',
+        1,
+        '0a4f113b',
+      );
     expect(get(sign(printer.apiKey)).status).toBe(200);
     expect(get(sign('wrong')).headers?.['www-authenticate']).toMatch(
       /stale=false$/,

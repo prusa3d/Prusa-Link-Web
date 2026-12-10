@@ -8,7 +8,7 @@ const challenge = (nonce: string, stale = false) =>
   new Response('', {
     status: 401,
     headers: {
-      'WWW-Authenticate': `Digest realm="Printer API", nonce="${nonce}", stale=${String(stale)}`,
+      'WWW-Authenticate': `Digest realm="Printer API", qop="auth", nonce="${nonce}", stale=${String(stale)}`,
     },
   });
 
@@ -21,12 +21,20 @@ function printer(
 ) {
   const fetch = vi.fn((url: string, init: RequestInit) => {
     const auth = new Headers(init.headers).get('Authorization');
-    const right = digestAuthorization(
-      digestSecret(password),
-      nonce,
-      init.method ?? 'GET',
-      url,
-    );
+    // The client's nc and cnonce are its own; the rest must match.
+    const nc = /nc=([0-9a-f]{8})/.exec(auth ?? '')?.[1];
+    const cnonce = /cnonce="([^"]*)"/.exec(auth ?? '')?.[1];
+    const right =
+      nc !== undefined &&
+      cnonce !== undefined &&
+      digestAuthorization(
+        digestSecret(password),
+        nonce,
+        init.method ?? 'GET',
+        url,
+        parseInt(nc, 16),
+        cnonce,
+      );
     if (auth === right) return Promise.resolve(ok());
     const stale = auth !== null && digestSecret(password) === session.secret;
     return Promise.resolve(challenge(nonce, stale));

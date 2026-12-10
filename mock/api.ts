@@ -1041,10 +1041,11 @@ function header(req: MockRequest, name: string): string | undefined {
 }
 
 /// The firmware's rules (lib/WUI/nhttp/req_parser.cpp): every /api call needs
-/// the password, as HTTP Digest for user "maker" (RFC 2069, no qop; the
-/// nonce is valid 5 minutes) or as the deprecated X-Api-Key. A wrong
-/// X-Api-Key is refused with an ApiKey challenge, anything else with a
-/// Digest one, `stale=true` when only the nonce was too old.
+/// the password, as HTTP Digest for user "maker" with qop=auth (the nonce is
+/// valid 5 minutes, the real printer also counts uses) or as the deprecated
+/// X-Api-Key. A wrong X-Api-Key is refused with an ApiKey challenge, anything
+/// else with a Digest one, `stale=true` when only the nonce was too old. The
+/// mock does not enforce one use per nonce or nc.
 function authorize(
   printer: MockPrinter,
   req: MockRequest,
@@ -1056,11 +1057,16 @@ function authorize(
     const auth = header(req, 'authorization') ?? '';
     const nonce = /nonce="?([0-9a-f]{16})/i.exec(auth)?.[1] ?? '';
     const uri = req.path + (req.query ? `?${req.query}` : '');
-    const right =
-      /response="?([0-9a-f]{32})/i.exec(auth)?.[1] ===
-      md5(
-        `${digestSecret(printer.apiKey)}:${nonce}:${md5(`${req.method}:${uri}`)}`,
-      );
+    const ha2 = md5(`${req.method}:${uri}`);
+    const nc = /\bnc=([0-9a-f]{8})/i.exec(auth)?.[1];
+    const cnonce = /cnonce="([^"]*)"/i.exec(auth)?.[1];
+    const expected =
+      nc !== undefined && cnonce !== undefined
+        ? md5(
+            `${digestSecret(printer.apiKey)}:${nonce}:${nc}:${cnonce}:auth:${ha2}`,
+          )
+        : undefined;
+    const right = /response="?([0-9a-f]{32})/i.exec(auth)?.[1] === expected;
     const age = Date.now() / 1000 - parseInt(nonce.slice(8), 16);
     const valid = nonce.startsWith(nonceRandom) && age < NONCE_SECONDS;
     if (right && valid) return undefined;
@@ -1068,7 +1074,7 @@ function authorize(
   }
   const challenge =
     key === undefined
-      ? `Digest realm="${REALM}", nonce="${newNonce()}", stale=${String(stale)}`
+      ? `Digest realm="${REALM}", qop="auth", nonce="${newNonce()}", stale=${String(stale)}`
       : `ApiKey realm="${REALM}"`;
   return {
     status: 401,

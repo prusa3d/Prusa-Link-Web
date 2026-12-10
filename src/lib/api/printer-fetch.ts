@@ -39,8 +39,7 @@ export async function printerFetch(
     if (!challenge) return response;
     // Read to the end first: the printer serves one request at a time.
     await response.arrayBuffer();
-    session.nonce = challenge.nonce;
-    session.nonceAt = Date.now();
+    session.setNonce(challenge);
     if (authorization && !challenge.stale) return response;
   }
 }
