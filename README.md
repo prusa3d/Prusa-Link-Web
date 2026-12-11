@@ -120,7 +120,7 @@ comes from the public `prusa3d/prusa-connect` repository, pinned by commit.
 | Command                        | What                                                                                |
 | ------------------------------ | ----------------------------------------------------------------------------------- |
 | `make dev`                     | App + mock printer. Dev panel: `/dev/panel.html` (model, state, tools, start print) |
-| `make sim` then `make dev-sim` | Firmware in the simulator, app proxied to it (the dev server adds the API key)      |
+| `make sim` then `make dev-sim` | Firmware in the simulator, app proxied to it (opened signed in with its password)   |
 | `make check` / `make e2e`      | Lint, format, types, unit and component tests / Playwright                          |
 | `make demo` / `make demo-e2e`  | Browser-only demo for GitHub Pages (`dist-demo/`) / Playwright against it           |
 | `make build`                   | `dist/<printer>/index.html` for every printer + size budget check                   |

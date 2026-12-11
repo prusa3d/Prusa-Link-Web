@@ -29,7 +29,7 @@ and serves it from the printer's own web server. Every decision follows from tha
 - **Every API call goes through `src/lib/api`** (`printerFetch`), signed with HTTP Digest
   (`src/lib/auth/digest.ts`) and sent with `credentials: 'omit'`, so the printer's Digest
   challenge never makes the browser show its own login dialog. Never send the password
-  itself (`X-Api-Key` is deprecated in the firmware) and never call the API before
+  itself (the firmware no longer takes `X-Api-Key`) and never call the API before
   `session.signedIn`.
 - **The spec is the contract**: types come from `spec/openapi.yaml` (`make spec-sync`).
   The mock is typed from it too. Change the API by changing the spec first (`api-change`).

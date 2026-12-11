@@ -2,9 +2,22 @@ import { p256 } from '@noble/curves/nist.js';
 import { describe, expect, it } from 'vitest';
 
 import { MockPrinter } from '../mock/printer.ts';
+import { digestAuthorization, digestSecret } from '../src/lib/auth/digest.ts';
 import { answer, isMockPath } from './transport.ts';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
+
+/// Headers with the password, as the page signs a request.
+const signed = (printer: MockPrinter, method: string, path: string) => ({
+  authorization: digestAuthorization(
+    digestSecret(printer.apiKey),
+    printer.nonces.issue(),
+    method,
+    path,
+    1,
+    '0a4f113b',
+  ),
+});
 
 describe('demo transport', () => {
   it('answers the printer API and the mock panel, nothing else', () => {
@@ -16,7 +29,7 @@ describe('demo transport', () => {
     expect(isMockPath('/apiary')).toBe(false);
   });
 
-  it('asks for the key like the printer', () => {
+  it('asks for the password like the printer', () => {
     const printer = new MockPrinter();
     expect(answer(printer, 'GET', '/api/version', {}, undefined).status).toBe(
       401,
@@ -25,7 +38,7 @@ describe('demo transport', () => {
       printer,
       'GET',
       '/api/version',
-      { 'x-api-key': printer.apiKey },
+      signed(printer, 'GET', '/api/version'),
       undefined,
     );
     expect(ok.status).toBe(200);
@@ -44,7 +57,7 @@ describe('demo transport', () => {
     expect(printer.state).toBe('PAUSED');
   });
 
-  it('takes a pairing request without a key', () => {
+  it('takes a pairing request without the password', () => {
     const printer = new MockPrinter();
     const pk = btoa(
       String.fromCharCode(
@@ -71,7 +84,7 @@ describe('demo transport', () => {
       printer,
       'PUT',
       '/api/v1/files/usb/lid.gcode',
-      { 'x-api-key': printer.apiKey },
+      signed(printer, 'PUT', '/api/v1/files/usb/lid.gcode'),
       bytes('G28'),
     );
     expect(out.status).toBe(201);
