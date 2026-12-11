@@ -4,10 +4,8 @@ import { digestAuthorization, digestSecret, newCnonce } from './digest';
 /// fixed in the firmware; digest.ts). The page keeps the Digest secret
 /// (HA1), never the password, and the printer's current nonce.
 ///
-/// The firmware also takes the password in plain text as X-Api-Key; that is
-/// deprecated and the page never sends it. Every Digest challenge would make
-/// the browser show its own login dialog, which requests avoid by omitting
-/// credentials (printer-fetch.ts).
+/// Every Digest challenge would make the browser show its own login dialog,
+/// which requests avoid by omitting credentials (printer-fetch.ts).
 
 export interface KeyStorage {
   get(): string | undefined;

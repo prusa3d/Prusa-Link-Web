@@ -1,6 +1,7 @@
 import { type Page, type APIRequestContext } from '@playwright/test';
 
 import { buildApi } from '../build/features.ts';
+import { digestAuthorization, digestSecret } from '../src/lib/auth/digest.ts';
 
 /// The firmware API the app and the mock printer speak (build/features.ts).
 export const API = buildApi();
@@ -9,6 +10,26 @@ export const API = buildApi();
 export async function mockKey(page: Page) {
   const res = await page.request.get('/__mock/state');
   return ((await res.json()) as { apiKey: string }).apiKey;
+}
+
+/// Headers with the mock printer's password for a request of the test
+/// itself, signed like the page signs: a challenge first, then its nonce.
+export async function signed(page: Page, method: string, path: string) {
+  const challenge = await page.request.fetch(path, { method });
+  const nonce = /nonce="(\w+)"/.exec(
+    challenge.headers()['www-authenticate'] ?? '',
+  )?.[1];
+  if (nonce === undefined) throw new Error(`no digest challenge for ${path}`);
+  return {
+    Authorization: digestAuthorization(
+      digestSecret(await mockKey(page)),
+      nonce,
+      method,
+      path,
+      1,
+      '0a4f113b',
+    ),
+  };
 }
 
 /// What the dev panel can make the mock printer do (mock/control.ts).

@@ -4,9 +4,9 @@ import {
   API,
   atPrinter,
   freshPrinter,
-  mockKey,
   openApp,
   printer,
+  signed,
   swapAtPrinter,
 } from './support';
 
@@ -379,8 +379,9 @@ test.describe('files', () => {
     await openApp(page);
     await page.getByRole('button', { name: 'Print 3DBenchy' }).click();
     const name = (await files(page))[0] ?? '';
-    await page.request.delete(`/api/v1/files/usb/${name}`, {
-      headers: { 'X-Api-Key': await mockKey(page) },
+    const path = `/api/v1/files/usb/${name}`;
+    await page.request.delete(path, {
+      headers: await signed(page, 'DELETE', path),
     });
     await page
       .getByRole('dialog')

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 import { digestAuthorization, digestSecret } from '../src/lib/auth/digest.ts';
-import { handleApi } from './api.ts';
+import { handleApi, type MockRequest } from './api.ts';
 import { MockPrinter } from './printer.ts';
 import { seedFirmware } from './seed.ts';
 
@@ -40,10 +40,28 @@ function responseSchema(path: string): Schema {
   return name ? (spec.components.schemas[name] ?? {}) : schema;
 }
 
-const authed = (printer: MockPrinter) => ({ 'x-api-key': printer.apiKey });
+/// Handles the request signed with the password, as the page signs it.
+const signed = (
+  printer: MockPrinter,
+  req: Omit<MockRequest, 'headers'> & Partial<Pick<MockRequest, 'headers'>>,
+) =>
+  handleApi(printer, {
+    ...req,
+    headers: {
+      ...req.headers,
+      authorization: digestAuthorization(
+        digestSecret(printer.apiKey),
+        printer.nonces.issue(),
+        req.method,
+        req.path + (req.query ? `?${req.query}` : ''),
+        1,
+        '0a4f113b',
+      ),
+    },
+  });
 
 const get = (printer: MockPrinter, path: string) =>
-  handleApi(printer, { method: 'GET', path, headers: authed(printer) });
+  signed(printer, { method: 'GET', path });
 
 describe('mock printer API', () => {
   it.each([
@@ -64,10 +82,9 @@ describe('mock printer API', () => {
   it('starts a print from storage and reports it in status', () => {
     const printer = new MockPrinter();
     const [first] = printer.files;
-    const res = handleApi(printer, {
+    const res = signed(printer, {
       method: 'POST',
       path: `/api/v1/files/usb/${first?.name ?? ''}`,
-      headers: authed(printer),
     });
     expect(res.status).toBe(204);
     const status = get(printer, '/api/v1/status').body as {
@@ -83,7 +100,7 @@ describe('mock printer API', () => {
     expect(printer.startPrint(second?.name ?? '')).toBe(false);
   });
 
-  it('answers a request without a key with a Digest challenge, as the firmware does', () => {
+  it('answers a request without the password with a Digest challenge, as the firmware does', () => {
     const res = handleApi(new MockPrinter(), {
       method: 'GET',
       path: '/api/version',
@@ -119,16 +136,6 @@ describe('mock printer API', () => {
     expect(challenge(sign(printer.apiKey, 1))).toMatch(/stale=true$/);
     expect(get(sign(printer.apiKey, 2)).status).toBe(200);
     expect(challenge(sign('wrong', 3))).toMatch(/stale=false$/);
-  });
-
-  it('answers a wrong key with an ApiKey challenge, which browsers do not prompt for', () => {
-    const res = handleApi(new MockPrinter(), {
-      method: 'GET',
-      path: '/api/version',
-      headers: { 'x-api-key': 'wrong' },
-    });
-    expect(res.status).toBe(401);
-    expect(res.headers?.['www-authenticate']).toMatch(/^ApiKey /);
   });
 
   it('has one tool per INDX dock', () => {
@@ -214,17 +221,12 @@ describe('seeded printer', () => {
 
   it('serves a nested folder and prints a file from it', () => {
     const printer = new MockPrinter();
-    const res = handleApi(printer, {
-      method: 'GET',
-      path: '/api/v1/files/usb/toys/dragons',
-      headers: authed(printer),
-    });
+    const res = get(printer, '/api/v1/files/usb/toys/dragons');
     const children = (res.body as { children: { name: string }[] }).children;
     expect(children).toHaveLength(1);
-    const started = handleApi(printer, {
+    const started = signed(printer, {
       method: 'POST',
       path: `/api/v1/files/usb/toys/dragons/${children[0]?.name ?? ''}`,
-      headers: authed(printer),
     });
     expect(started.status).toBe(204);
   });
@@ -256,11 +258,11 @@ describe('seeded printer', () => {
     const printer = new MockPrinter();
     const before = printer.files.length;
     const put = (path: string, headers: Record<string, string> = {}) =>
-      handleApi(printer, {
+      signed(printer, {
         method: 'PUT',
         path: `/api/v1/files/usb/${path}`,
         body: new Uint8Array(4),
-        headers: { ...authed(printer), ...headers },
+        headers,
       }).status;
     expect(put('MK4_MK4S_MK3.9_MK3.9S_firmware_8.0.2.bbf')).toBe(201);
     expect(put('toys/MK4_MK4S_MK3.9_MK3.9S_firmware_8.0.2.bbf')).toBe(422);
@@ -284,11 +286,10 @@ const send = (
   body?: unknown,
   query?: string,
 ) =>
-  handleApi(printer, {
+  signed(printer, {
     method,
     path,
     ...(query !== undefined && { query }),
-    headers: authed(printer),
     ...(body !== undefined && {
       body: new TextEncoder().encode(JSON.stringify(body)),
     }),
@@ -306,10 +307,10 @@ describe('PrusaLink 2 API', () => {
     expect(info.tool_count).toBe(5);
     expect(Object.keys(info.tools)).toEqual(['0', '1', '2', '3', '4']);
     expect(info.features).toContain('cancel_object');
-    const again = handleApi(printer, {
+    const again = signed(printer, {
       method: 'GET',
       path: '/api/v1/info',
-      headers: { ...authed(printer), 'if-none-match': res.headers?.etag },
+      headers: { 'if-none-match': res.headers?.etag },
     });
     expect(again.status).toBe(304);
   });
