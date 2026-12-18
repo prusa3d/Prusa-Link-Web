@@ -139,6 +139,10 @@ test('a .bbf dropped anywhere on the page goes to the update dialog, not the fil
   page,
 }) => {
   await openApp(page);
+  // The drop is only routed to the update dialog once the offer is known.
+  await expect(
+    page.getByRole('region', { name: 'Firmware 8.0.2 is available' }),
+  ).toBeVisible();
   const transfer = await page.evaluateHandle((name) => {
     const data = new DataTransfer();
     data.items.add(new File([new Uint8Array(16)], name));
